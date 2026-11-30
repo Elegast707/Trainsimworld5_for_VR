@@ -45,8 +45,16 @@ if (-not (Test-Path $Injector)) {
 New-Item -ItemType Directory -Force (Join-Path $ProfileDir "scripts") | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $ProfileDir "plugins") | Out-Null
 Copy-Item (Join-Path $RepoRoot "uevr\scripts\*.lua") (Join-Path $ProfileDir "scripts") -Force
-$bridge = Join-Path $RepoRoot "bridge\build\Release\tsw_bridge.dll"
-if (Test-Path $bridge) { Copy-Item $bridge (Join-Path $ProfileDir "plugins") -Force }
+# The bridge DLL: either downloaded from the build page into bin\, or built locally.
+$bridge = @(
+    (Join-Path $RepoRoot "bin\tsw_bridge.dll"),
+    (Join-Path $RepoRoot "bridge\build\Release\tsw_bridge.dll")
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($bridge) {
+    Copy-Item $bridge (Join-Path $ProfileDir "plugins") -Force
+} else {
+    Write-Warning "tsw_bridge.dll not found in bin\. Hands will show, but levers and buttons will not move. See README step 3."
+}
 # TODO: ship a tested config.txt (OpenVR runtime, rendering method, UObjectHook
 # "Enabled at Startup") once someone has tuned it in game.
 

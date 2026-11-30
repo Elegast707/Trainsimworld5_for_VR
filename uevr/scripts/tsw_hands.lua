@@ -91,8 +91,26 @@ local XINPUT_LEFT_THUMB     = 0x0040
 local XINPUT_LEFT_SHOULDER  = 0x0100
 local XINPUT_RIGHT_SHOULDER = 0x0200
 
+-- Lines go to UEVR's console via print() and, where Lua's io library is
+-- available, also to tsw_hands_log.txt in the UEVR game folder, which is the
+-- file we ask testers to send.
+local LOG_PATH = nil
+pcall(function()
+    local appdata = os.getenv("APPDATA")
+    if appdata then LOG_PATH = appdata .. "\\UnrealVRMod\\TS2Prototype-Win64-Shipping\\tsw_hands_log.txt" end
+end)
+
+local function write_line(line)
+    print(line)
+    if LOG_PATH == nil then return end
+    pcall(function()
+        local f = io.open(LOG_PATH, "a")
+        if f then f:write(os.date("%H:%M:%S "), line, "\n"); f:close() end
+    end)
+end
+
 local function log(msg)
-    if CONFIG.debug then print("[tsw_hands] " .. tostring(msg)) end
+    if CONFIG.debug then write_line("[tsw_hands] " .. tostring(msg)) end
 end
 
 -------------------------------------------------------------------------------
@@ -256,11 +274,11 @@ end
 local function dump_nearby()
     local origin = hand_location(1)
     if origin == nil or SceneComponentClass == nil then return end
-    print("[tsw_hands] ---- components within 50cm of right hand ----")
+    write_line("[tsw_hands] ---- components within 50cm of right hand ----")
     for _, comp in ipairs(SceneComponentClass:get_objects_matching(false) or {}) do
         local ok, loc = pcall(function() return comp:K2_GetComponentLocation() end)
         if ok and loc ~= nil and len(sub(vec(loc), origin)) < 50.0 then
-            print(string.format("[tsw_hands] %s  |  %s", comp:get_full_name(), comp:get_class():get_full_name()))
+            write_line(string.format("[tsw_hands] %s  |  %s", comp:get_full_name(), comp:get_class():get_full_name()))
         end
     end
 end

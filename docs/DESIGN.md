@@ -4,6 +4,13 @@ Status: first draft, nothing here has been run in the game yet.
 
 ## Goal
 
+First target train: NS ICMm "Koploper" from the *Spoorlijn Zwolle - Groningen*
+add-on (released 25 March 2025). Developed on a Quest 3 over Steam Link, but it
+must work with any SteamVR headset and controllers. It only relies on UEVR's
+generic controller mapping (grips, thumbsticks) and on controller poses, so
+nothing is Quest-specific. The fingertip offset may need a per-controller
+value (Touch, Index, Vive wands).
+
 One package for Windows that starts Train Sim World 5 in VR through SteamVR
 (Quest 3 over Link/Air Link/Steam Link or Virtual Desktop into SteamVR), where
 you physically grab levers, flick switches and press buttons in the cab with
@@ -169,6 +176,9 @@ calls work.
 5. Wrap the launcher in a single exe.
 
 ## Sources
+
+- Spoorlijn Zwolle - Groningen on Steam (ICMm Koploper, SNG): https://store.steampowered.com/app/2971270
+- UEVR menu key (Insert, L3+R3): https://docs.uevr.io/usage/overview.html
 
 - UEVR repository and README: https://github.com/praydog/UEVR
 - UEVR license file: https://github.com/praydog/UEVR/blob/master/LICENSE
