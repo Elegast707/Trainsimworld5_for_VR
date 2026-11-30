@@ -115,6 +115,10 @@ if ($bridge) {
 # TODO: ship a tested config.txt (OpenVR runtime, rendering method, UObjectHook
 # "Enabled at Startup") once someone has tuned it in game.
 
+Write-Host "UEVR profile: $ProfileDir"
+Get-ChildItem (Join-Path $ProfileDir "scripts"), (Join-Path $ProfileDir "plugins") -File -ErrorAction SilentlyContinue |
+    ForEach-Object { Write-Host "  installed $($_.Directory.Name)\$($_.Name)" }
+
 # --- 3. SteamVR, then the game ------------------------------------------------
 if (-not $SkipSteamVR -and -not (Get-Process vrserver -ErrorAction SilentlyContinue)) {
     Start-Process "steam://rungameid/$SteamVRId"
