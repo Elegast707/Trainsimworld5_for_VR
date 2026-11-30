@@ -1,0 +1,6 @@
+# The one UEVR build this mod is made and tested for. The launcher downloads
+# exactly this build, and CI compiles the bridge plugin against the UEVR
+# source at the same commit, so the plugin's API version always matches.
+# Line 1: UEVR-nightly release tag. Line 2: praydog/UEVR commit.
+nightly-01143-4ee5c6b6162dee2291fc75f9dfc57667f6d45a2d
+4ee5c6b6162dee2291fc75f9dfc57667f6d45a2d

@@ -1,5 +1,5 @@
 -- Minimal fake UEVR so tsw_hands.lua can run outside the game (logic smoke test only).
-local M = { events = {}, cbs = {}, mod_values = {} }
+local M = { events = {}, cbs = {}, mod_values = {}, log = {} }
 local function V(x,y,z) return {X=x,Y=y,Z=z} end
 local function mkcomp(name, cls, pos, extra)
   local c = { _name=name, _cls=cls, pos=pos, visible=true, offset={x=0,y=0,z=0}, hand=nil }
@@ -34,7 +34,7 @@ uevr = {
     get_local_pawn=function() return { get_address=function() return 0x1000 end, get_full_name=function() return "Pawn MockPawn" end } end,
     find_uobject=function(_,n) if n:find("SceneComponent") or n:find("StaticMeshComponent") then return SceneClass end return nil end,
     add_component_by_class=function(_,p,cls) local c=mkcomp("added"..#added,"Scene",{x=0,y=0,z=0}); added[#added+1]=c; return c end,
-    dispatch_custom_event=function(_,n,d) M.events[#M.events+1]=n.." "..d end,
+    dispatch_custom_event=function(_,n,d) if n=="tsw_log" then M.log[#M.log+1]=d; print(d) else M.events[#M.events+1]=n.." "..d end end,
   },
   params = { vr = { set_mod_value=function(k,v) M.mod_values[k]=v end, get_left_joystick_source=function() return 1 end, get_right_joystick_source=function() return 2 end, trigger_haptic_vibration=function() end } },
   sdk = { callbacks = {

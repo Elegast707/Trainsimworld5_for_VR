@@ -1,6 +1,7 @@
 -- Run: lua5.4 tests/smoke_test.lua   (from the repo root)
 package.path = "./tests/?.lua;" .. package.path
 local M = require("mock_uevr")
+TSW_HANDS_TEST_CONFIG = { auto_scan = true, rescan_interval = 0 }
 dofile("uevr/scripts/tsw_hands.lua")
 assert(M.mod_values["UI_FollowView"] == "true", "HUD should follow view")
 local RB = 0x0200
@@ -20,4 +21,5 @@ M.hand_pos[0] = { x = 0, y = -20, z = 0 }
 M.tick(0)
 assert(M.events[#M.events] == "tsw_set_interacting DRA(PushButton)=0", "button release")
 for _, e in ipairs(M.events) do print(e) end
+assert(#M.log > 0, "log lines should go through the bridge")
 print("smoke test OK")

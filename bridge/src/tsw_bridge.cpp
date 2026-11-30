@@ -56,19 +56,37 @@ std::wstring read_api_key() {
     return widen(key);
 }
 
+// %APPDATA%\UnrealVRMod\<game exe name>\tsw_hands_log.txt, the same folder
+// UEVR uses for this game's profile.
+std::wstring log_file_path() {
+    PWSTR roaming = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming))) return {};
+    std::wstring base{roaming};
+    CoTaskMemFree(roaming);
+
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring name{exe};
+    name = name.substr(name.find_last_of(L"\\/") + 1);
+    if (auto dot = name.rfind(L'.'); dot != std::wstring::npos) name = name.substr(0, dot);
+    return base + L"\\UnrealVRMod\\" + name + L"\\tsw_hands_log.txt";
+}
+
 } // namespace
 
 class TswBridge final : public uevr::Plugin {
 public:
     void on_initialize() override {
+        m_log_path = log_file_path();
+        write_log("[tsw_bridge] loaded");
         m_key = read_api_key();
         m_session = WinHttpOpen(L"TSW5-VR-Hands/0.1", WINHTTP_ACCESS_TYPE_NO_PROXY,
                                 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (m_session) m_connect = WinHttpConnect(m_session, L"127.0.0.1", kApiPort, 0);
         m_worker = std::thread([this] { worker(); });
 
-        uevr::API::get()->log_info("[tsw_bridge] initialized, api key %s",
-                                   m_key.empty() ? "NOT FOUND (start TSW5 once with -HTTPAPI)" : "loaded");
+        write_log(m_key.empty() ? "[tsw_bridge] TSW API key NOT FOUND (start TSW5 once with -HTTPAPI)"
+                                : "[tsw_bridge] TSW API key loaded");
     }
 
     ~TswBridge() override {
@@ -84,6 +102,8 @@ public:
         if (event_name == nullptr || event_data == nullptr) return;
 
         std::string name{event_name};
+        if (name == "tsw_log") { write_log(event_data); return; }
+
         std::string field;
         if (name == "tsw_set_input") field = "InputValue";
         else if (name == "tsw_set_interacting") field = "Interacting";
@@ -105,6 +125,20 @@ public:
     }
 
 private:
+    // Writes one line to tsw_hands_log.txt and to UEVR's own log.txt. The Lua
+    // script logs through here, because UEVR's Lua may not have file access.
+    void write_log(const std::string& line) {
+        uevr::API::get()->log_info("%s", line.c_str());
+        if (m_log_path.empty()) return;
+        std::lock_guard lock{m_log_mutex};
+        std::ofstream f(m_log_path, std::ios::app);
+        if (!f) return;
+        SYSTEMTIME t; GetLocalTime(&t);
+        char ts[16];
+        snprintf(ts, sizeof(ts), "%02d:%02d:%02d ", t.wHour, t.wMinute, t.wSecond);
+        f << ts << line << "\n";
+    }
+
     void worker() {
         while (!m_stop) {
             std::map<std::string, std::string> batch;
@@ -130,6 +164,8 @@ private:
     }
 
     std::wstring m_key;
+    std::wstring m_log_path;
+    std::mutex m_log_mutex;
     HINTERNET m_session{nullptr};
     HINTERNET m_connect{nullptr};
 
