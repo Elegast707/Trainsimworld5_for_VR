@@ -68,7 +68,7 @@ Leave the black window open while you play. It closes when you press a key at th
 About 20 seconds after the game starts, the UEVR window opens. If it
 doesn't attach by itself:
 
-1. In the process list, pick `TS2Prototype-Win64-Shipping`.
+1. In the process list, pick `TrainSimWorld`.
 2. Choose **OpenVR** as the runtime. This is the SteamVR one.
 3. Click **Inject**.
 
@@ -97,7 +97,7 @@ step collects them.
 2. Hold **both grip buttons** and **click the left thumbstick**.
 3. Repeat for a few controls: throttle/brake lever, reverser, a button, a switch.
 4. Close the game. Then open this folder in Explorer:
-   `%APPDATA%\UnrealVRMod\TS2Prototype-Win64-Shipping`
+   `%APPDATA%\UnrealVRMod\TrainSimWorld`
 5. Send us `tsw_hands_log.txt` from that folder. If it isn't there, send
    UEVR's `log.txt` instead, from that folder or from `%APPDATA%\UnrealVRMod`.
 
@@ -109,7 +109,7 @@ step collects them.
 - **The image is in the headset but no gloves:** open the UEVR menu, find **UObjectHook**, and turn on **Enabled at Startup**. Then restart the game with the starter.
 - **Gloves show but levers don't move:** check that `bin\tsw_bridge.dll` exists (step 3). Also check that the file `Documents\My Games\TrainSimWorld5\Saved\Config\CommAPIKey.txt` exists. The game creates it when started with `-HTTPAPI`.
 - **HUD in the wrong place or too big:** in UEVR's menu, adjust **UI Distance**, **UI Size** or **UI Y Offset**. Turn off **UI Follow View** to leave the HUD fixed in place instead.
-- **Uninstall:** delete the mod folder, `%LOCALAPPDATA%\TSW5VR`, and `%APPDATA%\UnrealVRMod\TS2Prototype-Win64-Shipping`.
+- **Uninstall:** delete the mod folder, `%LOCALAPPDATA%\TSW5VR`, and `%APPDATA%\UnrealVRMod\TrainSimWorld`.
 
 ## For developers
 

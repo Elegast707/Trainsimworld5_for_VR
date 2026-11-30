@@ -2,7 +2,7 @@
   TSW5 VR Hands - UEVR Lua script (prototype skeleton, UNTESTED in game)
 
   Installed to:
-    %APPDATA%\UnrealVRMod\TS2Prototype-Win64-Shipping\scripts\tsw_hands.lua
+    %APPDATA%\UnrealVRMod\TrainSimWorld\scripts\tsw_hands.lua
   UEVR auto-loads every *.lua in that folder (docs.uevr.io, "Lua scripting").
 
   What it does:
@@ -110,7 +110,14 @@ local XINPUT_RIGHT_SHOULDER = 0x0200
 local LOG_PATH = nil
 pcall(function()
     local appdata = os.getenv("APPDATA")
-    if appdata then LOG_PATH = appdata .. "\\UnrealVRMod\\TS2Prototype-Win64-Shipping\\tsw_hands_log.txt" end
+    if not appdata then return end
+    -- UEVR's game folder is named after the game exe. TSW5 runs as
+    -- TrainSimWorld.exe; the other name is kept for older installs.
+    for _, exe in ipairs({ "TrainSimWorld", "TS2Prototype-Win64-Shipping" }) do
+        local path = appdata .. "\\UnrealVRMod\\" .. exe .. "\\tsw_hands_log.txt"
+        local f = io.open(path, "a")
+        if f then f:close(); LOG_PATH = path; return end
+    end
 end)
 
 local function write_line(line)
