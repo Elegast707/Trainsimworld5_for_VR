@@ -128,7 +128,7 @@ The user wants everything in one package. Plan:
 
 1. One installer/launcher exe (the PowerShell script in `launcher/` is the
    prototype of its logic).
-2. On first run it downloads the official UEVR release from praydog's GitHub to
+2. On first run it downloads one pinned UEVR nightly build (`uevr/UEVR_VERSION`), and CI builds the bridge against UEVR's source at that same commit, because UEVR rejects a plugin built for a newer plugin API. It downloads the official UEVR release from praydog's GitHub to
    the user's PC, because we may not redistribute it (see Licensing).
 3. It copies our profile into `%APPDATA%\UnrealVRMod\TrainSimWorld\`
    (UEVR's per-game folder): `scripts\tsw_hands.lua`, `plugins\tsw_bridge.dll`,

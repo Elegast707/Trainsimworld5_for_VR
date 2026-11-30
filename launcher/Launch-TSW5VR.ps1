@@ -82,17 +82,22 @@ function Find-Injector {
     Get-ChildItem $UevrDir -Recurse -Filter "UEVRInjector.exe" -ErrorAction SilentlyContinue |
         Select-Object -First 1 -ExpandProperty FullName
 }
+# Use exactly the UEVR build named in uevr\UEVR_VERSION. The bridge plugin is
+# compiled for that build; a different UEVR version rejects it.
+$UevrTag = (Get-Content (Join-Path $RepoRoot "uevr\UEVR_VERSION") | Where-Object { $_ -and -not $_.StartsWith('#') })[0].Trim()
+$Marker  = Join-Path $UevrDir "tsw5vr_uevr_version.txt"
 $Injector = Find-Injector
-if (-not $Injector) {
-    Write-Host "UEVR not found. Downloading the official release from github.com/praydog/UEVR ..."
-    # TODO: pin a tested release instead of 'latest', and verify its hash.
-    $rel   = Invoke-RestMethod "https://api.github.com/repos/praydog/UEVR/releases/latest"
-    $asset = $rel.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1
-    if (-not $asset) { throw "Could not find a UEVR release zip." }
-    $zip = Join-Path $env:TEMP $asset.name
-    Invoke-WebRequest $asset.browser_download_url -OutFile $zip
+$have = if (Test-Path $Marker) { (Get-Content $Marker -Raw).Trim() } else { "" }
+if (-not $Injector -or $have -ne $UevrTag) {
+    if ($Injector) { Write-Host "Replacing UEVR ($have) with the tested build $UevrTag ..." }
+    else           { Write-Host "Downloading UEVR $UevrTag from github.com/praydog/UEVR-nightly ..." }
+    $url = "https://github.com/praydog/UEVR-nightly/releases/download/$UevrTag/UEVR.zip"
+    $zip = Join-Path $env:TEMP "UEVR-$UevrTag.zip"
+    Invoke-WebRequest $url -OutFile $zip
+    if (Test-Path $UevrDir) { Remove-Item $UevrDir -Recurse -Force }
     New-Item -ItemType Directory -Force $UevrDir | Out-Null
     Expand-Archive $zip -DestinationPath $UevrDir -Force
+    Set-Content $Marker $UevrTag
     $Injector = Find-Injector
     if (-not $Injector) { throw "UEVRInjector.exe not found after unpacking UEVR into $UevrDir." }
 }
@@ -115,9 +120,22 @@ if ($bridge) {
 # TODO: ship a tested config.txt (OpenVR runtime, rendering method, UObjectHook
 # "Enabled at Startup") once someone has tuned it in game.
 
-Write-Host "UEVR profile: $ProfileDir"
-Get-ChildItem (Join-Path $ProfileDir "scripts"), (Join-Path $ProfileDir "plugins") -File -ErrorAction SilentlyContinue |
-    ForEach-Object { Write-Host "  installed $($_.Directory.Name)\$($_.Name)" }
+# Self-check: show exactly what is installed where, and stop if the hand
+# script is missing, since nothing would work without it.
+Write-Host "UEVR profile folder: $ProfileDir"
+$need = @("scripts\tsw_hands.lua", "plugins\tsw_bridge.dll")
+foreach ($rel in $need) {
+    $f = Join-Path $ProfileDir $rel
+    if (Test-Path $f) {
+        $item = Get-Item $f
+        Write-Host ("  OK       {0}  ({1:N0} bytes, {2})" -f $rel, $item.Length, $item.LastWriteTime)
+    } else {
+        Write-Host "  MISSING  $rel"
+    }
+}
+if (-not (Test-Path (Join-Path $ProfileDir "scripts\tsw_hands.lua"))) {
+    throw "The hand script was not installed. Check that the mod folder contains uevr\scripts\tsw_hands.lua."
+}
 
 # --- 3. SteamVR, then the game ------------------------------------------------
 if (-not $SkipSteamVR -and -not (Get-Process vrserver -ErrorAction SilentlyContinue)) {

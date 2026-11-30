@@ -76,7 +76,11 @@ local CONFIG = {
     reflection_setters = { "SetInputValue", "SetValue", "SetTargetValue" },
     reflection_getters = { "GetInputValue", "GetValue", "GetCurrentValue" },
 
-    -- How often (seconds) to rescan for controls near the cab.
+    -- Background scan for cab controls. Off until we know TSW's real control
+    -- classes: it walks every scene component in the game, which is slow and
+    -- may have caused the crash in the first test. The discovery dump (both
+    -- grips + left stick click) still works.
+    auto_scan = false,
     rescan_interval = 5.0,
 
     -- How often (seconds) to send a new value while a lever is held.
@@ -97,6 +101,11 @@ local CONFIG = {
         y_offset = -0.2,   -- a little below eye level so it doesn't block the track
     },
 }
+
+-- Tests (tests/smoke_test.lua) can override settings before loading the script.
+if type(TSW_HANDS_TEST_CONFIG) == "table" then
+    for k, v in pairs(TSW_HANDS_TEST_CONFIG) do CONFIG[k] = v end
+end
 
 -- XInput button bits (Microsoft XInput docs). UEVR's default mapping puts
 -- the grips on LB/RB (docs.uevr.io, "Input").
@@ -122,7 +131,10 @@ end)
 
 local function write_line(line)
     print(line)
-    if LOG_PATH == nil then return end
+    -- Preferred: the bridge plugin writes the line to tsw_hands_log.txt and to
+    -- UEVR's log.txt. Fallback: write the file ourselves if Lua has io.
+    local sent = pcall(function() api:dispatch_custom_event("tsw_log", line) end)
+    if sent or LOG_PATH == nil then return end
     pcall(function()
         local f = io.open(LOG_PATH, "a")
         if f then f:write(os.date("%H:%M:%S "), line, "\n"); f:close() end
@@ -529,7 +541,7 @@ local function on_tick(engine, delta)
     if not ensure_hands() then return end
     heartbeat()
 
-    if clock - last_scan > CONFIG.rescan_interval then
+    if CONFIG.auto_scan and clock - last_scan > CONFIG.rescan_interval then
         rescan_controls()
         last_scan = clock
     end

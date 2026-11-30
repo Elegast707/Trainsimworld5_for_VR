@@ -24,8 +24,17 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile("$pwd\launcher\Launch-TSW5VR.ps1", [ref]$null, [ref]$errors) | Out-Null
           if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
       # UEVR's plugin headers, used only at compile time. Not copied into this repo.
-      - run: git clone --depth 1 https://github.com/praydog/UEVR.git "$env:RUNNER_TEMP\UEVR"
+      # Same commit as the UEVR build the launcher downloads (uevr/UEVR_VERSION),
+      # otherwise UEVR refuses the plugin ("requires a newer minor version").
+      - name: Fetch UEVR headers at the pinned commit
         shell: pwsh
+        run: |
+          $commit = (Get-Content uevr/UEVR_VERSION | Where-Object { $_ -and -not $_.StartsWith('#') })[1].Trim()
+          git init "$env:RUNNER_TEMP\UEVR"
+          git -C "$env:RUNNER_TEMP\UEVR" remote add origin https://github.com/praydog/UEVR.git
+          git -C "$env:RUNNER_TEMP\UEVR" fetch --depth 1 origin $commit
+          git -C "$env:RUNNER_TEMP\UEVR" checkout FETCH_HEAD
+          Select-String -Path "$env:RUNNER_TEMP\UEVR\include\uevr\API.h" -Pattern "UEVR_PLUGIN_VERSION_(MAJOR|MINOR|PATCH)"
       - run: cmake -S bridge -B bridge/build -A x64 -DUEVR_DIR="$env:RUNNER_TEMP\UEVR"
         shell: pwsh
       - run: cmake --build bridge/build --config Release
