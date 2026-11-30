@@ -88,6 +88,12 @@ local CONFIG = {
 
     debug = true,
 
+    -- Safe mode switches. The launcher's -SafeMode sets gloves = false, so you
+    -- can play in VR with hand tracking but without anything spawned.
+    gloves = true,
+    glove_material = true,
+    trace_builds = true,   -- log each glove step on build, to find crashes
+
     -- HUD (all of the game's 2D UI, which UEVR draws on one panel). When
     -- follow_view is on, the panel stays in front of your eyes as you turn
     -- your head. Distance and size are in metres; UEVR's defaults are 2.0.
@@ -222,26 +228,38 @@ local function add_tracked(pawn, class, hand, offset)
     return comp
 end
 
-local black_material = nil
-local function get_black_material(comp)
-    -- Engine's BasicShapeMaterial has a "Color" vector parameter.
-    -- TODO(verify): the asset paths exist in TSW's cooked engine content.
-    if black_material ~= nil then return black_material end
-    local base = api:find_uobject("Material /Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
-    if base == nil then return nil end
-    local ok, mid = pcall(function() return comp:CreateDynamicMaterialInstance(0, base, "None") end)
+-- Each glove part gets its own black material instance, owned by that part.
+-- (Version 0.4 shared one instance across levels; after the map loaded it
+-- pointed at a freed object, which is the most likely cause of the crash
+-- when the cab loaded.)
+local base_material = nil
+local function make_black_material(comp)
+    if not CONFIG.glove_material then return nil end
+    if base_material == nil or not UEVR_UObjectHook.exists(base_material) then
+        base_material = api:find_uobject("Material /Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
+        if base_material == nil then log_once("nomat", "BasicShapeMaterial not found; gloves keep their default colour") end
+    end
+    if base_material == nil then return nil end
+    local ok, mid = pcall(function() return comp:CreateDynamicMaterialInstance(0, base_material, "None") end)
     if ok and mid ~= nil then
         pcall(function() mid:SetVectorParameterValue("Color", { R = 0.02, G = 0.02, B = 0.02, A = 1.0 }) end)
-        black_material = mid
+        return mid
     end
-    return black_material
+    return nil
 end
+
+-- Step-by-step trace for the first glove build on each pawn, so that if the
+-- game crashes, the last line in tsw_hands_log.txt shows which step it was.
+local tracing = false
+local function trace(msg) if tracing then log("  step: " .. msg) end end
 
 -- find_uobject only sees assets the game already loaded. Try the engine's
 -- basic shapes, then any loaded static mesh whose name contains the hint.
 local mesh_cache = {}
 local function find_mesh(paths, hint)
-    if mesh_cache[hint] ~= nil then return mesh_cache[hint] or nil end
+    local cached = mesh_cache[hint]
+    if cached == false then return nil end
+    if cached ~= nil and UEVR_UObjectHook.exists(cached) then return cached end
     for _, path in ipairs(paths) do
         local m = api:find_uobject(path)
         if m ~= nil then
@@ -264,6 +282,7 @@ local function find_mesh(paths, hint)
 end
 
 local function build_glove(pawn, hand)
+    if not CONFIG.gloves then log_once("safemode", "gloves are off (safe mode)"); return end
     StaticMeshComponentClass = StaticMeshComponentClass or api:find_uobject("Class /Script/Engine.StaticMeshComponent")
     if StaticMeshComponentClass == nil then return end
     local meshes = {
@@ -276,15 +295,18 @@ local function build_glove(pawn, hand)
         log_once("nomesh", "no usable mesh found for the gloves; hands are tracked but invisible")
     end
     for _, part in ipairs(CONFIG.glove_parts) do
+        trace("add " .. part.mesh .. " component")
         local comp = add_tracked(pawn, StaticMeshComponentClass, hand, part.offset)
         if comp ~= nil and meshes[part.mesh] ~= nil then
             pcall(function()
-                comp:SetStaticMesh(meshes[part.mesh])
-                comp:SetWorldScale3D({ X = part.scale.x, Y = part.scale.y, Z = part.scale.z })
-                comp:SetCollisionEnabled(0)   -- NoCollision: the glove must not push the train
-                comp:SetCastShadow(false)
-                local mat = get_black_material(comp)
-                if mat ~= nil then comp:SetMaterial(0, mat) end
+                trace("SetStaticMesh"); comp:SetStaticMesh(meshes[part.mesh])
+                trace("SetWorldScale3D"); comp:SetWorldScale3D({ X = part.scale.x, Y = part.scale.y, Z = part.scale.z })
+                trace("SetCollisionEnabled"); comp:SetCollisionEnabled(0)   -- NoCollision: the glove must not push the train
+                trace("SetCastShadow"); comp:SetCastShadow(false)
+                trace("material")
+                local mat = make_black_material(comp)
+                if mat ~= nil then trace("SetMaterial"); comp:SetMaterial(0, mat) end
+                trace("part done")
             end)
             table.insert(hands[hand].glove, comp)
         end
@@ -318,6 +340,7 @@ local function ensure_hands()
     pcall(function() UEVR_UObjectHook.activate() end)
     status.pawn = tostring(pawn:get_full_name())
     log("attaching hands to pawn " .. status.pawn)
+    tracing = CONFIG.trace_builds
     for hand = 0, 1 do
         hands[hand].comp = add_tracked(pawn, SceneComponentClass, hand, nil)
         hands[hand].tip = add_tracked(pawn, SceneComponentClass, hand, CONFIG.fingertip_offset)
@@ -325,6 +348,7 @@ local function ensure_hands()
         build_glove(pawn, hand)
         log("created " .. hands[hand].name .. " hand (" .. #hands[hand].glove .. " glove parts)")
     end
+    tracing = false
     return hands[0].comp ~= nil and hands[1].comp ~= nil
 end
 
@@ -584,11 +608,12 @@ callbacks.on_pre_engine_tick(function(engine, delta)
 end)
 
 callbacks.on_script_reset(function()
+    base_material = nil
     for hand = 0, 1 do
         hands[hand].comp, hands[hand].tip, hands[hand].glove = nil, nil, {}
         hands[hand].held, hands[hand].touching = nil, nil
     end
-    black_material = nil
+    mesh_cache = {}
     hands_pawn = nil
     controls = {}
 end)
@@ -614,7 +639,7 @@ apply_hud_settings()
 -- Status panel in UEVR's own menu (Insert, or both thumbsticks), so testers
 -- can see in the headset what the script is doing without opening log files.
 -------------------------------------------------------------------------------
-local SCRIPT_VERSION = "0.4"
+local SCRIPT_VERSION = "0.5"
 
 local function draw_status()
     if imgui == nil then return end

@@ -17,7 +17,9 @@
 
 param(
     [string]$UevrDir = "$env:LOCALAPPDATA\TSW5VR\UEVR",
-    [switch]$SkipSteamVR
+    [switch]$SkipSteamVR,
+    # Play in VR with hand tracking, but spawn no gloves (for when the gloves crash the game).
+    [switch]$SafeMode
 )
 
 $ErrorActionPreference = "Stop"
@@ -107,6 +109,14 @@ Write-Host "UEVR: $Injector"
 New-Item -ItemType Directory -Force (Join-Path $ProfileDir "scripts") | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $ProfileDir "plugins") | Out-Null
 Copy-Item (Join-Path $RepoRoot "uevr\scripts\*.lua") (Join-Path $ProfileDir "scripts") -Force
+# Start each run with a fresh log; keep the previous one as tsw_hands_log.old.txt.
+$logFile = Join-Path $ProfileDir "tsw_hands_log.txt"
+if (Test-Path $logFile) { Move-Item $logFile (Join-Path $ProfileDir "tsw_hands_log.old.txt") -Force }
+$installedScript = Join-Path $ProfileDir "scripts\tsw_hands.lua"
+if ($SafeMode) {
+    Write-Host "SAFE MODE: gloves are turned off."
+    (Get-Content $installedScript -Raw) -replace 'gloves = true,', 'gloves = false,' | Set-Content $installedScript -NoNewline
+}
 # The bridge DLL: either downloaded from the build page into bin\, or built locally.
 $bridge = @(
     (Join-Path $RepoRoot "bin\tsw_bridge.dll"),
