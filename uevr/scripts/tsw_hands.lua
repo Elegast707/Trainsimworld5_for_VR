@@ -77,7 +77,7 @@ local CONFIG = {
     reflection_getters = { "GetInputValue", "GetValue", "GetCurrentValue" },
 
     -- How often (seconds) to rescan for controls near the cab.
-    rescan_interval = 2.0,
+    rescan_interval = 5.0,
 
     -- How often (seconds) to send a new value while a lever is held.
     send_interval = 1.0 / 30.0,
@@ -133,6 +133,21 @@ local function log(msg)
     if CONFIG.debug then write_line("[tsw_hands] " .. tostring(msg)) end
 end
 
+local logged_once = {}
+local function log_once(key, msg)
+    if logged_once[key] then return end
+    logged_once[key] = true
+    log(msg)
+end
+
+-- Run fn; if it fails, write the error to the log (each distinct error once)
+-- instead of letting it break the callback for the rest of the session.
+local function guarded(where, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then log_once(where .. tostring(err), "ERROR in " .. where .. ": " .. tostring(err)) end
+    return ok
+end
+
 -------------------------------------------------------------------------------
 -- Small vector helpers (UE FVector structs come back with X/Y/Z fields)
 -------------------------------------------------------------------------------
@@ -162,9 +177,16 @@ local function add_tracked(pawn, class, hand, offset)
     state:set_hand(hand)              -- 0 = left, 1 = right
     state:set_permanant(true)         -- (sic) spelling from UEVR's API
     if offset ~= nil then
-        local o = UEVR_Vector3f.new()
-        o.x, o.y, o.z = offset.x, offset.y * (hand == 0 and -1 or 1), offset.z
-        state:set_location_offset(o)
+        local x, y, z = offset.x, offset.y * (hand == 0 and -1 or 1), offset.z
+        -- UEVR accepts several vector types here; try the ones its Lua exposes.
+        local ok = pcall(function() state:set_location_offset(Vector3f.new(x, y, z)) end)
+        if not ok then
+            ok = pcall(function()
+                local o = UEVR_Vector3f.new(); o.x, o.y, o.z = x, y, z
+                state:set_location_offset(o)
+            end)
+        end
+        if not ok then log_once("offset", "could not set a hand offset (no usable vector type)") end
     end
     return comp
 end
@@ -184,13 +206,44 @@ local function get_black_material(comp)
     return black_material
 end
 
+-- find_uobject only sees assets the game already loaded. Try the engine's
+-- basic shapes, then any loaded static mesh whose name contains the hint.
+local mesh_cache = {}
+local function find_mesh(paths, hint)
+    if mesh_cache[hint] ~= nil then return mesh_cache[hint] or nil end
+    for _, path in ipairs(paths) do
+        local m = api:find_uobject(path)
+        if m ~= nil then
+            log("glove mesh " .. hint .. ": " .. path)
+            mesh_cache[hint] = m
+            return m
+        end
+    end
+    local found = nil
+    pcall(function()
+        local cls = api:find_uobject("Class /Script/Engine.StaticMesh")
+        for _, m in ipairs(cls:get_objects_matching(false) or {}) do
+            local n = m:get_full_name()
+            if string.find(string.lower(n), hint, 1, true) then found = m; break end
+        end
+    end)
+    if found ~= nil then log("glove mesh " .. hint .. " (fallback): " .. found:get_full_name()) end
+    mesh_cache[hint] = found or false
+    return found
+end
+
 local function build_glove(pawn, hand)
     StaticMeshComponentClass = StaticMeshComponentClass or api:find_uobject("Class /Script/Engine.StaticMeshComponent")
     if StaticMeshComponentClass == nil then return end
     local meshes = {
-        cube = api:find_uobject("StaticMesh /Engine/BasicShapes/Cube.Cube"),
-        sphere = api:find_uobject("StaticMesh /Engine/BasicShapes/Sphere.Sphere"),
+        cube = find_mesh({ "StaticMesh /Engine/BasicShapes/Cube.Cube", "StaticMesh /Engine/EngineMeshes/Cube.Cube" }, "cube"),
+        sphere = find_mesh({ "StaticMesh /Engine/BasicShapes/Sphere.Sphere", "StaticMesh /Engine/EngineMeshes/Sphere.Sphere" }, "sphere"),
     }
+    meshes.sphere = meshes.sphere or meshes.cube
+    meshes.cube = meshes.cube or meshes.sphere
+    if meshes.cube == nil then
+        log_once("nomesh", "no usable mesh found for the gloves; hands are tracked but invisible")
+    end
     for _, part in ipairs(CONFIG.glove_parts) do
         local comp = add_tracked(pawn, StaticMeshComponentClass, hand, part.offset)
         if comp ~= nil and meshes[part.mesh] ~= nil then
@@ -215,7 +268,7 @@ end
 
 local function ensure_hands()
     local pawn = api:get_local_pawn(0)
-    if pawn == nil then return false end
+    if pawn == nil then log_once("nopawn", "waiting for a player pawn"); return false end
     -- Compare by address: two Lua wrappers of the same UObject need not be ==.
     local pawn_addr = pawn:get_address()
     if hands_pawn == pawn_addr and hands[0].comp ~= nil and UEVR_UObjectHook.exists(hands[0].comp) then
@@ -223,8 +276,10 @@ local function ensure_hands()
     end
 
     SceneComponentClass = SceneComponentClass or api:find_uobject("Class /Script/Engine.SceneComponent")
-    if SceneComponentClass == nil then return false end
+    if SceneComponentClass == nil then log_once("noscene", "SceneComponent class not found"); return false end
 
+    pcall(function() UEVR_UObjectHook.activate() end)
+    log("attaching hands to pawn " .. tostring(pawn:get_full_name()))
     for hand = 0, 1 do
         hands[hand].comp = add_tracked(pawn, SceneComponentClass, hand, nil)
         hands[hand].tip = add_tracked(pawn, SceneComponentClass, hand, CONFIG.fingertip_offset)
@@ -442,7 +497,7 @@ local dump_requested = false
 -- Read the grips from the XInput state UEVR builds from the controllers,
 -- and hide them from the game while a hand is holding something so the game
 -- does not also act on LB/RB.
-callbacks.on_xinput_get_state(function(retval, user_index, state)
+local function on_xinput(retval, user_index, state)
     if state == nil then return end
     local gp = state.Gamepad
     hands[0].grip = (gp.wButtons & XINPUT_LEFT_SHOULDER) ~= 0
@@ -454,11 +509,25 @@ callbacks.on_xinput_get_state(function(retval, user_index, state)
 
     if hands[0].held ~= nil or hands[0].hover ~= nil then gp.wButtons = gp.wButtons & ~XINPUT_LEFT_SHOULDER end
     if hands[1].held ~= nil or hands[1].hover ~= nil then gp.wButtons = gp.wButtons & ~XINPUT_RIGHT_SHOULDER end
+end
+callbacks.on_xinput_get_state(function(retval, user_index, state)
+    guarded("xinput", on_xinput, retval, user_index, state)
 end)
 
-callbacks.on_pre_engine_tick(function(engine, delta)
+local last_heartbeat = -1e9
+local function heartbeat()
+    if clock - last_heartbeat < 5.0 then return end
+    last_heartbeat = clock
+    local function fmt(p) return p and string.format("(%.0f, %.0f, %.0f)", p.x, p.y, p.z) or "none" end
+    log(string.format("alive: left %s right %s, %d glove parts, %d controls nearby, grips %s/%s",
+        fmt(hand_location(0)), fmt(hand_location(1)), #hands[0].glove + #hands[1].glove, #controls,
+        tostring(hands[0].grip), tostring(hands[1].grip)))
+end
+
+local function on_tick(engine, delta)
     clock = clock + delta
     if not ensure_hands() then return end
+    heartbeat()
 
     if clock - last_scan > CONFIG.rescan_interval then
         rescan_controls()
@@ -472,6 +541,9 @@ callbacks.on_pre_engine_tick(function(engine, delta)
 
     update_hand(0)
     update_hand(1)
+end
+callbacks.on_pre_engine_tick(function(engine, delta)
+    guarded("tick", on_tick, engine, delta)
 end)
 
 callbacks.on_script_reset(function()
@@ -501,4 +573,4 @@ end
 
 apply_hud_settings()
 
-log("loaded")
+log("loaded, log file: " .. tostring(LOG_PATH))

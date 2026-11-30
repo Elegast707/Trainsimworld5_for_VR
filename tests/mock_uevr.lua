@@ -31,7 +31,7 @@ UEVR_UObjectHook = {
     set_location_offset=function(_,o) c.offset={x=o.x,y=o.y,z=o.z} end } end }
 uevr = {
   api = {
-    get_local_pawn=function() return { get_address=function() return 0x1000 end } end,
+    get_local_pawn=function() return { get_address=function() return 0x1000 end, get_full_name=function() return "Pawn MockPawn" end } end,
     find_uobject=function(_,n) if n:find("SceneComponent") or n:find("StaticMeshComponent") then return SceneClass end return nil end,
     add_component_by_class=function(_,p,cls) local c=mkcomp("added"..#added,"Scene",{x=0,y=0,z=0}); added[#added+1]=c; return c end,
     dispatch_custom_event=function(_,n,d) M.events[#M.events+1]=n.." "..d end,
