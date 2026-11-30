@@ -40,8 +40,11 @@ uevr = {
   sdk = { callbacks = {
     on_xinput_get_state=function(f) M.cbs.xinput=f end,
     on_pre_engine_tick=function(f) M.cbs.tick=f end,
-    on_script_reset=function(f) M.cbs.reset=f end } },
+    on_script_reset=function(f) M.cbs.reset=f end,
+    on_draw_ui=function(f) M.cbs.ui=f end } },
 }
+M.ui_text = {}
+imgui = { text=function(s) M.ui_text[#M.ui_text+1]=s end, button=function() return false end, same_line=function() end }
 function M.tick(buttons)
   local st = { Gamepad = { wButtons = buttons or 0, bLeftTrigger=0, bRightTrigger=0 } }
   M.cbs.xinput(0,0,st); M.cbs.tick(nil, 1/30); return st

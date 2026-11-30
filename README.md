@@ -104,6 +104,11 @@ step collects them.
 
 ### If something goes wrong
 
+First look at the **TSW5 VR Hands** panel in UEVR's menu (open it with
+**Insert** or by clicking **both thumbsticks**). It shows whether the script
+runs, whether your hands are tracked, how many glove parts exist, and the last
+log lines. A screenshot or photo of that panel tells us a lot.
+
 - **The launcher stays on "Waiting for ...":** it prints the game-like processes it can see every 15 seconds, and after 3 minutes opens UEVR so you can attach by hand. To attach by hand at any time: start `%LOCALAPPDATA%\TSW5VR\UEVR\UEVRInjector.exe` (it may be in a subfolder), wait for the TSW5 main menu, pick the game in UEVR's process list, choose **OpenVR**, click **Inject**. Please send us the "Game-like processes" line the launcher printed.
 - **The UEVR window never shows the game:** start `Start-TSW5VR.bat` with right-click, **Run as administrator**.
 - **Antivirus removed UEVR files:** add `%LOCALAPPDATA%\TSW5VR` to your antivirus exceptions and run the starter again.
