@@ -189,6 +189,8 @@ local hands = {
     [1] = { name = "right", comp = nil, tip = nil, glove = {}, grip = false, held = nil, touching = nil },
 }
 local hands_pawn = nil
+local clock = 0.0
+local last_build_attempt = nil
 
 -- Adds a component to the pawn and lets UObjectHook drive it from a hand,
 -- with a fixed offset from the grip pose.
@@ -197,7 +199,14 @@ local function add_tracked(pawn, class, hand, offset)
     if comp == nil then return nil end
     local state = UEVR_UObjectHook.get_or_add_motion_controller_state(comp)
     state:set_hand(hand)              -- 0 = left, 1 = right
-    state:set_permanant(true)         -- (sic) spelling from UEVR's API
+    -- "Permanent" keeps UEVR from resetting the pose at the end of each tick.
+    -- The docs spell it set_permanant; the build we use has neither spelling
+    -- in some versions, so this is optional.
+    if not pcall(function() state:set_permanent(true) end) then
+        if not pcall(function() state:set_permanant(true) end) then
+            log_once("noperm", "motion controller state has no set_permanent; continuing without it")
+        end
+    end
     if offset ~= nil then
         local x, y, z = offset.x, offset.y * (hand == 0 and -1 or 1), offset.z
         -- UEVR accepts several vector types here; try the ones its Lua exposes.
@@ -293,9 +302,15 @@ local function ensure_hands()
     if pawn == nil then log_once("nopawn", "waiting for a player pawn"); return false end
     -- Compare by address: two Lua wrappers of the same UObject need not be ==.
     local pawn_addr = pawn:get_address()
-    if hands_pawn == pawn_addr and hands[0].comp ~= nil and UEVR_UObjectHook.exists(hands[0].comp) then
-        return true
+    if hands_pawn == pawn_addr then
+        if hands[0].comp ~= nil and UEVR_UObjectHook.exists(hands[0].comp) then return true end
+        -- Same pawn but the hands are gone or were never made: retry at most
+        -- every 5 seconds. (The first in-game test retried every frame after
+        -- an error, adding thousands of components until the game crashed.)
+        if clock - (last_build_attempt or -1e9) < 5.0 then return false end
     end
+    hands_pawn = pawn_addr
+    last_build_attempt = clock
 
     SceneComponentClass = SceneComponentClass or api:find_uobject("Class /Script/Engine.SceneComponent")
     if SceneComponentClass == nil then log_once("noscene", "SceneComponent class not found"); return false end
@@ -310,7 +325,6 @@ local function ensure_hands()
         build_glove(pawn, hand)
         log("created " .. hands[hand].name .. " hand (" .. #hands[hand].glove .. " glove parts)")
     end
-    hands_pawn = pawn_addr
     return hands[0].comp ~= nil and hands[1].comp ~= nil
 end
 
@@ -335,7 +349,6 @@ end
 -------------------------------------------------------------------------------
 local controls = {}        -- list of { comp=, kind=, name= }
 local last_scan = -1e9
-local clock = 0.0
 
 local function classify(comp)
     local cls = comp:get_class()
@@ -601,7 +614,7 @@ apply_hud_settings()
 -- Status panel in UEVR's own menu (Insert, or both thumbsticks), so testers
 -- can see in the headset what the script is doing without opening log files.
 -------------------------------------------------------------------------------
-local SCRIPT_VERSION = "0.3"
+local SCRIPT_VERSION = "0.4"
 
 local function draw_status()
     if imgui == nil then return end

@@ -6,6 +6,11 @@ dofile("uevr/scripts/tsw_hands.lua")
 assert(M.mod_values["UI_FollowView"] == "true", "HUD should follow view")
 local RB = 0x0200
 M.tick(0); M.tick(0)                         -- create hands, scan
+-- Regression: the real UEVR build has no set_permanant; hands must be built
+-- once, not again every frame.
+local n = #M.added
+for _ = 1, 30 do M.tick(0) end
+assert(#M.added == n, "components must not be re-created every frame (" .. n .. " -> " .. #M.added .. ")")
 local st = M.tick(RB)                        -- grip right hand on the throttle
 assert(st.Gamepad.wButtons & RB == 0, "grip should be hidden from game while holding")
 M.hand_pos[1].x = 12.5                       -- push forward half the travel

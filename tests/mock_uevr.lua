@@ -27,7 +27,7 @@ UEVR_Vector3f = { new = mkvec }
 UEVR_UObjectHook = {
   exists=function() return true end,
   get_or_add_motion_controller_state=function(c) return {
-    set_hand=function(_,h) c.hand=h end, set_permanant=function() end,
+    set_hand=function(_,h) c.hand=h end,
     set_location_offset=function(_,o) c.offset={x=o.x,y=o.y,z=o.z} end } end }
 uevr = {
   api = {
