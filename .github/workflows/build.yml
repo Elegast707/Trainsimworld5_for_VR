@@ -17,6 +17,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check launcher script parses
+        shell: powershell
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$pwd\launcher\Launch-TSW5VR.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
       # UEVR's plugin headers, used only at compile time. Not copied into this repo.
       - run: git clone --depth 1 https://github.com/praydog/UEVR.git "$env:RUNNER_TEMP\UEVR"
         shell: pwsh

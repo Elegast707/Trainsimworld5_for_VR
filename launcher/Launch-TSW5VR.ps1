@@ -27,9 +27,57 @@ $SteamVRId   = 250820                          # SteamVR on Steam
 $ProfileDir  = Join-Path $env:APPDATA "UnrealVRMod\$GameExe"
 $RepoRoot    = Split-Path -Parent $PSScriptRoot
 
+# --- 0. Find the game on disk -------------------------------------------------
+# Read Steam's library list to find where TSW5 is installed, then find the real
+# "*-Shipping.exe" in it. Its name is the process UEVR must attach to, and the
+# name of UEVR's profile folder.
+function Find-TswInstall {
+    $steam = $null
+    foreach ($key in "HKCU:\Software\Valve\Steam", "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam") {
+        $v = Get-ItemProperty $key -ErrorAction SilentlyContinue
+        if ($v -and $v.SteamPath)   { $steam = $v.SteamPath; break }
+        if ($v -and $v.InstallPath) { $steam = $v.InstallPath; break }
+    }
+    if (-not $steam) { return $null }
+    $libs = @($steam)
+    $vdf = Join-Path $steam "steamapps\libraryfolders.vdf"
+    if (Test-Path $vdf) {
+        Select-String -Path $vdf -Pattern '"path"\s+"([^"]+)"' | ForEach-Object {
+            $libs += $_.Matches[0].Groups[1].Value -replace '\\\\', '\'
+        }
+    }
+    foreach ($lib in ($libs | Select-Object -Unique)) {
+        $acf = Join-Path $lib "steamapps\appmanifest_$TswAppId.acf"
+        if (Test-Path $acf) {
+            $m = Select-String -Path $acf -Pattern '"installdir"\s+"([^"]+)"' | Select-Object -First 1
+            if ($m) { return Join-Path $lib ("steamapps\common\" + $m.Matches[0].Groups[1].Value) }
+        }
+    }
+    return $null
+}
+
+$GameDir = Find-TswInstall
+if ($GameDir) {
+    Write-Host "Found Train Sim World 5 in $GameDir"
+    $shipping = Get-ChildItem $GameDir -Recurse -Filter "*-Shipping.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($shipping) {
+        $GameExe = $shipping.BaseName
+        $ProfileDir = Join-Path $env:APPDATA "UnrealVRMod\$GameExe"
+        Write-Host "Game executable: $($shipping.Name)"
+    } else {
+        Write-Warning "No *-Shipping.exe found under $GameDir; assuming $GameExe.exe"
+    }
+} else {
+    Write-Warning "Could not find TSW5 through Steam's library list; assuming $GameExe.exe"
+}
+
 # --- 1. UEVR ------------------------------------------------------------------
-$Injector = Join-Path $UevrDir "UEVRInjector.exe"
-if (-not (Test-Path $Injector)) {
+function Find-Injector {
+    Get-ChildItem $UevrDir -Recurse -Filter "UEVRInjector.exe" -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+$Injector = Find-Injector
+if (-not $Injector) {
     Write-Host "UEVR not found. Downloading the official release from github.com/praydog/UEVR ..."
     # TODO: pin a tested release instead of 'latest', and verify its hash.
     $rel   = Invoke-RestMethod "https://api.github.com/repos/praydog/UEVR/releases/latest"
@@ -39,7 +87,10 @@ if (-not (Test-Path $Injector)) {
     Invoke-WebRequest $asset.browser_download_url -OutFile $zip
     New-Item -ItemType Directory -Force $UevrDir | Out-Null
     Expand-Archive $zip -DestinationPath $UevrDir -Force
+    $Injector = Find-Injector
+    if (-not $Injector) { throw "UEVRInjector.exe not found after unpacking UEVR into $UevrDir." }
 }
+Write-Host "UEVR: $Injector"
 
 # --- 2. Profile ---------------------------------------------------------------
 New-Item -ItemType Directory -Force (Join-Path $ProfileDir "scripts") | Out-Null
@@ -67,20 +118,63 @@ if (-not $SkipSteamVR -and -not (Get-Process vrserver -ErrorAction SilentlyConti
 Start-Process "steam://run/$TswAppId//-HTTPAPI/"
 
 # --- 4. Wait and inject ------------------------------------------------------
-Write-Host "Waiting for $GameExe ..."
-$proc = $null
-for ($i = 0; $i -lt 180 -and -not $proc; $i++) {
-    Start-Sleep -Seconds 1
-    $proc = Get-Process $GameExe -ErrorAction SilentlyContinue | Select-Object -First 1
+# Match the game by name, or by any *-Shipping process running from the TSW5
+# folder, in case the name differs from what we expect.
+function Find-GameProcess {
+    $p = Get-Process -Name $GameExe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($p) { return $p }
+    Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessName -like "*-Shipping" -and (
+            ($GameDir -and $_.Path -and $_.Path.StartsWith($GameDir, [StringComparison]::OrdinalIgnoreCase)) -or
+            $_.ProcessName -like "TS2Prototype*" -or $_.ProcessName -like "TrainSimWorld*")
+    } | Select-Object -First 1
 }
-if (-not $proc) { throw "TSW5 did not start within 3 minutes." }
+
+function Show-Candidates {
+    $c = Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProcessName -match "Shipping|Train|TS2|TSW" } |
+        Select-Object -ExpandProperty ProcessName -Unique
+    if ($c) { Write-Host ("  Game-like processes running now: " + ($c -join ", ")) }
+    else    { Write-Host "  No game-like processes found yet." }
+}
+
+Write-Host "Waiting for $GameExe ... (up to 3 minutes)"
+$proc = $null
+for ($i = 1; $i -le 180 -and -not $proc; $i++) {
+    Start-Sleep -Seconds 1
+    $proc = Find-GameProcess
+    if (-not $proc -and $i % 15 -eq 0) {
+        Write-Host "  Still waiting ($i s)."
+        Show-Candidates
+    }
+}
+
+if (-not $proc) {
+    Write-Host ""
+    Write-Warning "The launcher could not find the game process."
+    Show-Candidates
+    Write-Host "Opening UEVR so you can attach by hand: pick the game in the list, choose OpenVR, click Inject."
+    Write-Host "Please send the line 'Game-like processes running now' above, so we can fix the name."
+    Start-Process $Injector
+    exit 1
+}
+
+if ($proc.ProcessName -ne $GameExe) {
+    Write-Warning "Game runs as $($proc.ProcessName), not $GameExe. Copying the profile to that name too."
+    $alt = Join-Path $env:APPDATA "UnrealVRMod\$($proc.ProcessName)"
+    New-Item -ItemType Directory -Force $alt | Out-Null
+    Copy-Item (Join-Path $ProfileDir "*") $alt -Recurse -Force
+    $GameExe = $proc.ProcessName
+}
+Write-Host "Found $($proc.ProcessName) (process id $($proc.Id))."
 
 # Let the game reach its main menu before injecting.
+Write-Host "Waiting 20 seconds for the main menu ..."
 Start-Sleep -Seconds 20
 
-# TODO(confirm): UEVR's documented flow is the UEVRInjector GUI (pick process,
-# pick OpenVR, Inject). Confirm in the injector source whether it accepts a
-# command line to attach by process name. If not, replace this with our own
-# small injector that loads the same DLLs in the same order as the frontend.
+# TODO(confirm): UEVR's documented flow is the UEVRInjector window (pick
+# process, pick OpenVR, Inject). We pass --attach in case this build supports
+# it; if not, UEVR just opens its window and the user clicks Inject.
 Start-Process $Injector -ArgumentList "--attach=$GameExe.exe"
-Write-Host "Started UEVR. If it shows its window, pick $GameExe, choose OpenVR and press Inject."
+Write-Host ""
+Write-Host "UEVR is open. If the game is not in VR yet: pick $GameExe in UEVR's list, choose OpenVR, click Inject."
