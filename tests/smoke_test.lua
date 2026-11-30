@@ -1,0 +1,23 @@
+-- Run: lua5.4 tests/smoke_test.lua   (from the repo root)
+package.path = "./tests/?.lua;" .. package.path
+local M = require("mock_uevr")
+dofile("uevr/scripts/tsw_hands.lua")
+assert(M.mod_values["UI_FollowView"] == "true", "HUD should follow view")
+local RB = 0x0200
+M.tick(0); M.tick(0)                         -- create hands, scan
+local st = M.tick(RB)                        -- grip right hand on the throttle
+assert(st.Gamepad.wButtons & RB == 0, "grip should be hidden from game while holding")
+M.hand_pos[1].x = 12.5                       -- push forward half the travel
+M.tick(RB)
+local last = M.events[#M.events]
+assert(last:find("tsw_set_input Throttle%(Lever%)=1") or last:find("Throttle%(Lever%)=0.99") or last:find("Throttle%(Lever%)=1.0"), "expected throttle ~1.0, got " .. tostring(last))
+M.tick(0)                                    -- release
+-- left fingertip onto the button (fingertip offset x=12 -> hand at x=18)
+M.hand_pos[0] = { x = 18, y = -20, z = 2 }
+M.tick(0)
+assert(M.events[#M.events] == "tsw_set_interacting DRA(PushButton)=1", "button press, got " .. M.events[#M.events])
+M.hand_pos[0] = { x = 0, y = -20, z = 0 }
+M.tick(0)
+assert(M.events[#M.events] == "tsw_set_interacting DRA(PushButton)=0", "button release")
+for _, e in ipairs(M.events) do print(e) end
+print("smoke test OK")

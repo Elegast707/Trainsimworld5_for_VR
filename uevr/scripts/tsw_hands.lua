@@ -1,0 +1,497 @@
+--[[
+  TSW5 VR Hands - UEVR Lua script (prototype skeleton, UNTESTED in game)
+
+  Installed to:
+    %APPDATA%\UnrealVRMod\TS2Prototype-Win64-Shipping\scripts\tsw_hands.lua
+  UEVR auto-loads every *.lua in that folder (docs.uevr.io, "Lua scripting").
+
+  What it does:
+    1. Puts one invisible SceneComponent on the player pawn per hand and lets
+       UEVR's UObjectHook drive it from the Quest 3 controller pose. That gives
+       us each hand's position in game-world space every frame.
+    2. Finds cab controls near a hand (classes listed in CONFIG.control_classes).
+    3. Shows each hand as a simple black glove (pointing pose), built from
+       engine primitive shapes until we have a real glove mesh.
+    4. Grip (UEVR maps grips to LB/RB) near a lever = grab. The glove hides
+       while holding. Hand movement along the lever's axis changes its value.
+    5. Buttons and switches are pressed or flicked by the index fingertip
+       touching them; no button press needed.
+    6. Sends the new value to a "backend": either a direct reflection call on
+       the control component, or the C++ bridge plugin, which forwards it to
+       TSW's official HTTP API (game started with -HTTPAPI).
+
+  Everything marked TODO(discover) depends on TSW class/function names that
+  must be confirmed in game with UEVR's UObjectHook object explorer, or with
+  the discovery dump below (left stick click while holding both grips).
+]]
+
+local api = uevr.api
+local vr = uevr.params.vr
+local callbacks = uevr.sdk.callbacks
+
+-------------------------------------------------------------------------------
+-- Config
+-------------------------------------------------------------------------------
+local CONFIG = {
+    -- How close (cm, UE units) a hand must be to grab a control.
+    grab_radius = 12.0,
+    -- Fingertip touch distance (cm) for buttons/switches, and how far the
+    -- fingertip must move away before the same control can be touched again.
+    touch_radius = 2.5,
+    touch_release = 4.0,
+
+    -- Index fingertip position relative to the controller grip pose (cm).
+    -- TODO(tune): measure on Quest 3 Touch Plus controllers in game.
+    fingertip_offset = { x = 12.0, y = 0.0, z = -2.0 },
+
+    -- Glove: black primitive pieces as offsets from the grip pose (cm, scale).
+    -- TODO(art): replace with a real black glove mesh in a cooked .pak.
+    glove_parts = {
+        { mesh = "cube",   offset = { x = 2.0,  y = 0.0, z = -1.0 }, scale = { x = 0.09, y = 0.08, z = 0.03 } }, -- palm
+        { mesh = "cube",   offset = { x = 8.5,  y = 0.0, z = -1.5 }, scale = { x = 0.07, y = 0.015, z = 0.015 } }, -- index finger (pointing)
+        { mesh = "cube",   offset = { x = 4.0,  y = 3.0, z = -0.5 }, scale = { x = 0.04, y = 0.015, z = 0.015 } }, -- thumb
+        { mesh = "sphere", offset = { x = 4.0,  y = 0.0, z = -3.0 }, scale = { x = 0.05, y = 0.07, z = 0.03 } }, -- curled fingers
+    },
+
+    -- How far (cm) the hand must travel to move a lever over its full range.
+    lever_travel_cm = 25.0,
+
+    -- Which backend applies values: "reflection" or "http_bridge".
+    backend = "http_bridge",
+
+    -- TODO(discover): TSW's cab control component classes. The HTTP API names
+    -- controls like "Reverser(IrregularLever)" and "DRA(PushButton)", which
+    -- suggests lever/button component types; the real UClass paths are not
+    -- known yet. Patterns are matched against UClass:get_full_name().
+    control_classes = {
+        { pattern = "IrregularLever", kind = "lever" },
+        { pattern = "Lever",          kind = "lever" },
+        { pattern = "PushButton",     kind = "button" },
+        { pattern = "Switch",         kind = "switch" },
+        { pattern = "Rotary",         kind = "lever" },
+    },
+
+    -- TODO(discover): reflection function names on a control component.
+    -- Each is tried with pcall; the first one that works is remembered.
+    reflection_setters = { "SetInputValue", "SetValue", "SetTargetValue" },
+    reflection_getters = { "GetInputValue", "GetValue", "GetCurrentValue" },
+
+    -- How often (seconds) to rescan for controls near the cab.
+    rescan_interval = 2.0,
+
+    -- How often (seconds) to send a new value while a lever is held.
+    send_interval = 1.0 / 30.0,
+
+    debug = true,
+
+    -- HUD (all of the game's 2D UI, which UEVR draws on one panel). When
+    -- follow_view is on, the panel stays in front of your eyes as you turn
+    -- your head. Distance and size are in metres; UEVR's defaults are 2.0.
+    -- These are UEVR's own settings (UI_FollowView, UI_Distance, UI_Size in
+    -- src/mods/vr/OverlayComponent.hpp), applied once when the script loads.
+    -- You can still change them afterwards in UEVR's menu.
+    hud = {
+        follow_view = true,
+        distance = 1.6,
+        size = 1.4,
+        y_offset = -0.2,   -- a little below eye level so it doesn't block the track
+    },
+}
+
+-- XInput button bits (Microsoft XInput docs). UEVR's default mapping puts
+-- the grips on LB/RB (docs.uevr.io, "Input").
+local XINPUT_LEFT_THUMB     = 0x0040
+local XINPUT_LEFT_SHOULDER  = 0x0100
+local XINPUT_RIGHT_SHOULDER = 0x0200
+
+-- Lines go to UEVR's console via print() and, where Lua's io library is
+-- available, also to tsw_hands_log.txt in the UEVR game folder, which is the
+-- file we ask testers to send.
+local LOG_PATH = nil
+pcall(function()
+    local appdata = os.getenv("APPDATA")
+    if appdata then LOG_PATH = appdata .. "\\UnrealVRMod\\TS2Prototype-Win64-Shipping\\tsw_hands_log.txt" end
+end)
+
+local function write_line(line)
+    print(line)
+    if LOG_PATH == nil then return end
+    pcall(function()
+        local f = io.open(LOG_PATH, "a")
+        if f then f:write(os.date("%H:%M:%S "), line, "\n"); f:close() end
+    end)
+end
+
+local function log(msg)
+    if CONFIG.debug then write_line("[tsw_hands] " .. tostring(msg)) end
+end
+
+-------------------------------------------------------------------------------
+-- Small vector helpers (UE FVector structs come back with X/Y/Z fields)
+-------------------------------------------------------------------------------
+local function vec(v) return { x = v.X, y = v.Y, z = v.Z } end
+local function sub(a, b) return { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } end
+local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
+local function len(a) return math.sqrt(dot(a, a)) end
+local function clamp01(v) if v < 0 then return 0 elseif v > 1 then return 1 end return v end
+
+-------------------------------------------------------------------------------
+-- Hands: scene components driven by UObjectHook
+-------------------------------------------------------------------------------
+local SceneComponentClass = nil
+local StaticMeshComponentClass = nil
+local hands = {
+    [0] = { name = "left",  comp = nil, tip = nil, glove = {}, grip = false, held = nil, touching = nil },
+    [1] = { name = "right", comp = nil, tip = nil, glove = {}, grip = false, held = nil, touching = nil },
+}
+local hands_pawn = nil
+
+-- Adds a component to the pawn and lets UObjectHook drive it from a hand,
+-- with a fixed offset from the grip pose.
+local function add_tracked(pawn, class, hand, offset)
+    local comp = api:add_component_by_class(pawn, class)
+    if comp == nil then return nil end
+    local state = UEVR_UObjectHook.get_or_add_motion_controller_state(comp)
+    state:set_hand(hand)              -- 0 = left, 1 = right
+    state:set_permanant(true)         -- (sic) spelling from UEVR's API
+    if offset ~= nil then
+        local o = UEVR_Vector3f.new()
+        o.x, o.y, o.z = offset.x, offset.y * (hand == 0 and -1 or 1), offset.z
+        state:set_location_offset(o)
+    end
+    return comp
+end
+
+local black_material = nil
+local function get_black_material(comp)
+    -- Engine's BasicShapeMaterial has a "Color" vector parameter.
+    -- TODO(verify): the asset paths exist in TSW's cooked engine content.
+    if black_material ~= nil then return black_material end
+    local base = api:find_uobject("Material /Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
+    if base == nil then return nil end
+    local ok, mid = pcall(function() return comp:CreateDynamicMaterialInstance(0, base, "None") end)
+    if ok and mid ~= nil then
+        pcall(function() mid:SetVectorParameterValue("Color", { R = 0.02, G = 0.02, B = 0.02, A = 1.0 }) end)
+        black_material = mid
+    end
+    return black_material
+end
+
+local function build_glove(pawn, hand)
+    StaticMeshComponentClass = StaticMeshComponentClass or api:find_uobject("Class /Script/Engine.StaticMeshComponent")
+    if StaticMeshComponentClass == nil then return end
+    local meshes = {
+        cube = api:find_uobject("StaticMesh /Engine/BasicShapes/Cube.Cube"),
+        sphere = api:find_uobject("StaticMesh /Engine/BasicShapes/Sphere.Sphere"),
+    }
+    for _, part in ipairs(CONFIG.glove_parts) do
+        local comp = add_tracked(pawn, StaticMeshComponentClass, hand, part.offset)
+        if comp ~= nil and meshes[part.mesh] ~= nil then
+            pcall(function()
+                comp:SetStaticMesh(meshes[part.mesh])
+                comp:SetWorldScale3D({ X = part.scale.x, Y = part.scale.y, Z = part.scale.z })
+                comp:SetCollisionEnabled(0)   -- NoCollision: the glove must not push the train
+                comp:SetCastShadow(false)
+                local mat = get_black_material(comp)
+                if mat ~= nil then comp:SetMaterial(0, mat) end
+            end)
+            table.insert(hands[hand].glove, comp)
+        end
+    end
+end
+
+local function set_glove_visible(hand, visible)
+    for _, comp in ipairs(hands[hand].glove) do
+        pcall(function() comp:SetVisibility(visible, false) end)
+    end
+end
+
+local function ensure_hands()
+    local pawn = api:get_local_pawn(0)
+    if pawn == nil then return false end
+    -- Compare by address: two Lua wrappers of the same UObject need not be ==.
+    local pawn_addr = pawn:get_address()
+    if hands_pawn == pawn_addr and hands[0].comp ~= nil and UEVR_UObjectHook.exists(hands[0].comp) then
+        return true
+    end
+
+    SceneComponentClass = SceneComponentClass or api:find_uobject("Class /Script/Engine.SceneComponent")
+    if SceneComponentClass == nil then return false end
+
+    for hand = 0, 1 do
+        hands[hand].comp = add_tracked(pawn, SceneComponentClass, hand, nil)
+        hands[hand].tip = add_tracked(pawn, SceneComponentClass, hand, CONFIG.fingertip_offset)
+        hands[hand].glove = {}
+        build_glove(pawn, hand)
+        log("created " .. hands[hand].name .. " hand (" .. #hands[hand].glove .. " glove parts)")
+    end
+    hands_pawn = pawn_addr
+    return hands[0].comp ~= nil and hands[1].comp ~= nil
+end
+
+local function comp_location(comp)
+    if comp == nil then return nil end
+    local ok, loc = pcall(function() return comp:K2_GetComponentLocation() end)
+    if ok and loc ~= nil then return vec(loc) end
+    return nil
+end
+
+local function hand_location(hand) return comp_location(hands[hand].comp) end
+local function fingertip_location(hand) return comp_location(hands[hand].tip) end
+
+local function haptic(hand, strength)
+    local src = (hand == 0) and vr.get_left_joystick_source() or vr.get_right_joystick_source()
+    -- (seconds_from_now, duration, frequency, amplitude, source)
+    vr.trigger_haptic_vibration(0.0, 0.03, 160.0, strength or 0.4, src)
+end
+
+-------------------------------------------------------------------------------
+-- Control discovery
+-------------------------------------------------------------------------------
+local controls = {}        -- list of { comp=, kind=, name= }
+local last_scan = -1e9
+local clock = 0.0
+
+local function classify(comp)
+    local cls = comp:get_class()
+    if cls == nil then return nil end
+    local cname = cls:get_full_name()
+    for _, rule in ipairs(CONFIG.control_classes) do
+        if string.find(cname, rule.pattern, 1, true) then return rule.kind end
+    end
+    return nil
+end
+
+-- TODO(discover): this scans every SceneComponent, which is slow. Once the
+-- real control base class is known, scan that class only, or walk the
+-- current drivable actor's components.
+local function rescan_controls()
+    controls = {}
+    if SceneComponentClass == nil then return end
+    local all = SceneComponentClass:get_objects_matching(false)
+    local origin = hand_location(1) or hand_location(0)
+    if origin == nil or all == nil then return end
+    for _, comp in ipairs(all) do
+        local kind = classify(comp)
+        if kind ~= nil then
+            local ok, loc = pcall(function() return comp:K2_GetComponentLocation() end)
+            if ok and loc ~= nil and len(sub(vec(loc), origin)) < 400.0 then
+                controls[#controls + 1] = { comp = comp, kind = kind, name = comp:get_fname():to_string() }
+            end
+        end
+    end
+end
+
+-- Debug: print every component within 50 cm of the right hand, with its class,
+-- so we can learn TSW's real control classes. Trigger: both grips + left stick click.
+local function dump_nearby()
+    local origin = hand_location(1)
+    if origin == nil or SceneComponentClass == nil then return end
+    write_line("[tsw_hands] ---- components within 50cm of right hand ----")
+    for _, comp in ipairs(SceneComponentClass:get_objects_matching(false) or {}) do
+        local ok, loc = pcall(function() return comp:K2_GetComponentLocation() end)
+        if ok and loc ~= nil and len(sub(vec(loc), origin)) < 50.0 then
+            write_line(string.format("[tsw_hands] %s  |  %s", comp:get_full_name(), comp:get_class():get_full_name()))
+        end
+    end
+end
+
+local function nearest_control(p, radius, kind_filter)
+    if p == nil then return nil end
+    local best, best_d = nil, radius
+    for _, c in ipairs(controls) do
+        if kind_filter == nil or kind_filter[c.kind] then
+            local ok, loc = pcall(function() return c.comp:K2_GetComponentLocation() end)
+            if ok and loc ~= nil then
+                local d = len(sub(vec(loc), p))
+                if d < best_d then best, best_d = c, d end
+            end
+        end
+    end
+    return best
+end
+
+-------------------------------------------------------------------------------
+-- Backends
+-------------------------------------------------------------------------------
+local Backend = {}
+
+function Backend.get(c)
+    for _, fn in ipairs(CONFIG.reflection_getters) do
+        local ok, v = pcall(function() return c.comp:call(fn) end)
+        if ok and type(v) == "number" then return v end
+    end
+    return c.cached_value or 0.5
+end
+
+function Backend.set(c, value)
+    c.cached_value = value
+    if CONFIG.backend == "http_bridge" then
+        -- Handled by bridge/ (C++ UEVR plugin) -> PATCH /set/CurrentDrivableActor/<name>.InputValue?Value=<v>
+        -- TODO(discover): confirm the HTTP API node name equals the component's FName.
+        api:dispatch_custom_event("tsw_set_input", c.name .. "=" .. string.format("%.4f", value))
+        return
+    end
+    for _, fn in ipairs(CONFIG.reflection_setters) do
+        local ok = pcall(function() c.comp:call(fn, value) end)
+        if ok then return end
+    end
+    log("no working setter for " .. c.name)
+end
+
+function Backend.press(c, down)
+    if CONFIG.backend == "http_bridge" then
+        -- The HTTP API toggles buttons via "<name>.Interacting?Value=1" (community docs).
+        api:dispatch_custom_event("tsw_set_interacting", c.name .. "=" .. (down and "1" or "0"))
+        return
+    end
+    Backend.set(c, down and 1.0 or 0.0)
+end
+
+-------------------------------------------------------------------------------
+-- Interaction state machine
+-------------------------------------------------------------------------------
+local LEVERS = { lever = true }
+local TOUCHABLE = { button = true, switch = true }
+
+local function lever_axis(c)
+    -- TODO(discover): real lever axis. First guess: the component's forward vector.
+    local ok, f = pcall(function() return c.comp:GetForwardVector() end)
+    if ok and f ~= nil then return vec(f) end
+    return { x = 1, y = 0, z = 0 }
+end
+
+local function update_hand(hand)
+    local h = hands[hand]
+    local p = hand_location(hand)
+    if p == nil then return end
+
+    -- Remember whether a lever is in reach, so the XInput hook can keep the
+    -- grip from reaching the game on the very frame we grab.
+    h.hover = (h.held == nil) and nearest_control(p, CONFIG.grab_radius, LEVERS) or nil
+
+    -- Grab / release
+    if h.grip and h.held == nil then
+        local c = nearest_control(p, CONFIG.grab_radius, LEVERS)
+        if c ~= nil then
+            h.held = { control = c, start = p, start_value = Backend.get(c), axis = lever_axis(c), last_send = -1 }
+            h.held.sent_value = h.held.start_value   -- nothing to send until the hand moves
+            haptic(hand, 0.6)
+            set_glove_visible(hand, false)   -- no grab animation: the glove just disappears
+            log(h.name .. " grabbed " .. c.name)
+        end
+    elseif not h.grip and h.held ~= nil then
+        log(h.name .. " released " .. h.held.control.name)
+        h.held = nil
+        set_glove_visible(hand, true)
+        haptic(hand, 0.3)
+    end
+
+    -- Drag a held lever
+    if h.held ~= nil then
+        local g = h.held
+        local delta = dot(sub(p, g.start), g.axis) / CONFIG.lever_travel_cm
+        local value = clamp01(g.start_value + delta)
+        if clock - g.last_send >= CONFIG.send_interval * 0.9 and value ~= g.sent_value then
+            Backend.set(g.control, value)
+            g.sent_value = value
+            g.last_send = clock
+        end
+    end
+
+    -- Buttons and switches: the index fingertip touching them. Enter = press
+    -- (buttons) or flick (switches). Fingertip must move away again before
+    -- the same control triggers twice. Not while that hand is holding a lever.
+    if h.held == nil then
+        local tip = fingertip_location(hand)
+        if h.touching ~= nil then
+            local loc = comp_location(h.touching.comp)
+            if tip == nil or loc == nil or len(sub(tip, loc)) > CONFIG.touch_release then
+                if h.touching.kind == "button" then Backend.press(h.touching, false) end
+                h.touching = nil
+            end
+        else
+            local c = nearest_control(tip, CONFIG.touch_radius, TOUCHABLE)
+            if c ~= nil then
+                h.touching = c
+                if c.kind == "button" then
+                    Backend.press(c, true)
+                else
+                    -- TODO(discover): flick direction from fingertip velocity
+                    -- for 3-way switches; for now a touch toggles 0 <-> 1.
+                    Backend.set(c, (Backend.get(c) >= 0.5) and 0.0 or 1.0)
+                end
+                haptic(hand, 0.8)
+            end
+        end
+    end
+end
+
+-------------------------------------------------------------------------------
+-- UEVR callbacks
+-------------------------------------------------------------------------------
+local dump_requested = false
+
+-- Read the grips from the XInput state UEVR builds from the controllers,
+-- and hide them from the game while a hand is holding something so the game
+-- does not also act on LB/RB.
+callbacks.on_xinput_get_state(function(retval, user_index, state)
+    if state == nil then return end
+    local gp = state.Gamepad
+    hands[0].grip = (gp.wButtons & XINPUT_LEFT_SHOULDER) ~= 0
+    hands[1].grip = (gp.wButtons & XINPUT_RIGHT_SHOULDER) ~= 0
+
+    if hands[0].grip and hands[1].grip and (gp.wButtons & XINPUT_LEFT_THUMB) ~= 0 then
+        dump_requested = true
+    end
+
+    if hands[0].held ~= nil or hands[0].hover ~= nil then gp.wButtons = gp.wButtons & ~XINPUT_LEFT_SHOULDER end
+    if hands[1].held ~= nil or hands[1].hover ~= nil then gp.wButtons = gp.wButtons & ~XINPUT_RIGHT_SHOULDER end
+end)
+
+callbacks.on_pre_engine_tick(function(engine, delta)
+    clock = clock + delta
+    if not ensure_hands() then return end
+
+    if clock - last_scan > CONFIG.rescan_interval then
+        rescan_controls()
+        last_scan = clock
+    end
+
+    if dump_requested then
+        dump_requested = false
+        dump_nearby()
+    end
+
+    update_hand(0)
+    update_hand(1)
+end)
+
+callbacks.on_script_reset(function()
+    for hand = 0, 1 do
+        hands[hand].comp, hands[hand].tip, hands[hand].glove = nil, nil, {}
+        hands[hand].held, hands[hand].touching = nil, nil
+    end
+    black_material = nil
+    hands_pawn = nil
+    controls = {}
+end)
+
+-------------------------------------------------------------------------------
+-- HUD follows view
+-------------------------------------------------------------------------------
+local function apply_hud_settings()
+    local h = CONFIG.hud
+    if h == nil then return end
+    local ok, err = pcall(function()
+        vr.set_mod_value("UI_FollowView", h.follow_view and "true" or "false")
+        vr.set_mod_value("UI_Distance", string.format("%.2f", h.distance))
+        vr.set_mod_value("UI_Size", string.format("%.2f", h.size))
+        vr.set_mod_value("UI_Y_Offset", string.format("%.2f", h.y_offset))
+    end)
+    log(ok and "HUD settings applied (follow view: " .. tostring(h.follow_view) .. ")" or ("HUD settings failed: " .. tostring(err)))
+end
+
+apply_hud_settings()
+
+log("loaded")
