@@ -37,9 +37,7 @@ launcher that sets everything up.
 ### 2. Get this mod
 
 1. Open https://github.com/Elegast707/Trainsimworld5_for_VR.
-2. Click the green **Code** button, then **Download ZIP**. Until the first
-   version is merged, switch to the `claude/project-thread-eob3pw` branch first.
-3. Extract the ZIP to a simple folder, for example `C:\TSW5VR`.
+2. Click the green **Code** button, then **Download ZIP**. 3. Extract the ZIP to a simple folder, for example `C:\TSW5VR`.
 
 ### 3. Get the bridge plugin (`tsw_bridge.dll`)
 
@@ -104,6 +102,7 @@ step collects them.
 
 ### If something goes wrong
 
+- **The launcher stays on "Waiting for ...":** it prints the game-like processes it can see every 15 seconds, and after 3 minutes opens UEVR so you can attach by hand. To attach by hand at any time: start `%LOCALAPPDATA%\TSW5VR\UEVR\UEVRInjector.exe` (it may be in a subfolder), wait for the TSW5 main menu, pick the game in UEVR's process list, choose **OpenVR**, click **Inject**. Please send us the "Game-like processes" line the launcher printed.
 - **The UEVR window never shows the game:** start `Start-TSW5VR.bat` with right-click, **Run as administrator**.
 - **Antivirus removed UEVR files:** add `%LOCALAPPDATA%\TSW5VR` to your antivirus exceptions and run the starter again.
 - **The image is in the headset but no gloves:** open the UEVR menu, find **UObjectHook**, and turn on **Enabled at Startup**. Then restart the game with the starter.
