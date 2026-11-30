@@ -84,6 +84,10 @@ start; close or open it with **Insert** on the keyboard, or by clicking
    Your glove disappears while you hold the lever and comes back when you let go.
 3. **Buttons:** touch the button with your index fingertip.
 4. **Switches:** touch the switch with your fingertip to flick it.
+5. **HUD:** the game's HUD (speed, signals, prompts) floats in front of you and
+   follows your head, so it is always in view. To change its distance or size,
+   open UEVR's menu and look for **UI Distance** and **UI Size**, or edit the
+   `hud` section at the top of `uevr\scripts\tsw_hands.lua`.
 
 ### 7. Discovery: help us map the ICM cab
 
@@ -104,6 +108,7 @@ step collects them.
 - **Antivirus removed UEVR files:** add `%LOCALAPPDATA%\TSW5VR` to your antivirus exceptions and run the starter again.
 - **The image is in the headset but no gloves:** open the UEVR menu, find **UObjectHook**, and turn on **Enabled at Startup**. Then restart the game with the starter.
 - **Gloves show but levers don't move:** check that `bin\tsw_bridge.dll` exists (step 3). Also check that the file `Documents\My Games\TrainSimWorld5\Saved\Config\CommAPIKey.txt` exists. The game creates it when started with `-HTTPAPI`.
+- **HUD in the wrong place or too big:** in UEVR's menu, adjust **UI Distance**, **UI Size** or **UI Y Offset**. Turn off **UI Follow View** to leave the HUD fixed in place instead.
 - **Uninstall:** delete the mod folder, `%LOCALAPPDATA%\TSW5VR`, and `%APPDATA%\UnrealVRMod\TS2Prototype-Win64-Shipping`.
 
 ## For developers

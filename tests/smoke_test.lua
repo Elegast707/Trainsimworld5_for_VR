@@ -2,6 +2,7 @@
 package.path = "./tests/?.lua;" .. package.path
 local M = require("mock_uevr")
 dofile("uevr/scripts/tsw_hands.lua")
+assert(M.mod_values["UI_FollowView"] == "true", "HUD should follow view")
 local RB = 0x0200
 M.tick(0); M.tick(0)                         -- create hands, scan
 local st = M.tick(RB)                        -- grip right hand on the throttle

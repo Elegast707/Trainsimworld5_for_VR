@@ -83,6 +83,19 @@ local CONFIG = {
     send_interval = 1.0 / 30.0,
 
     debug = true,
+
+    -- HUD (all of the game's 2D UI, which UEVR draws on one panel). When
+    -- follow_view is on, the panel stays in front of your eyes as you turn
+    -- your head. Distance and size are in metres; UEVR's defaults are 2.0.
+    -- These are UEVR's own settings (UI_FollowView, UI_Distance, UI_Size in
+    -- src/mods/vr/OverlayComponent.hpp), applied once when the script loads.
+    -- You can still change them afterwards in UEVR's menu.
+    hud = {
+        follow_view = true,
+        distance = 1.6,
+        size = 1.4,
+        y_offset = -0.2,   -- a little below eye level so it doesn't block the track
+    },
 }
 
 -- XInput button bits (Microsoft XInput docs). UEVR's default mapping puts
@@ -463,5 +476,22 @@ callbacks.on_script_reset(function()
     hands_pawn = nil
     controls = {}
 end)
+
+-------------------------------------------------------------------------------
+-- HUD follows view
+-------------------------------------------------------------------------------
+local function apply_hud_settings()
+    local h = CONFIG.hud
+    if h == nil then return end
+    local ok, err = pcall(function()
+        vr.set_mod_value("UI_FollowView", h.follow_view and "true" or "false")
+        vr.set_mod_value("UI_Distance", string.format("%.2f", h.distance))
+        vr.set_mod_value("UI_Size", string.format("%.2f", h.size))
+        vr.set_mod_value("UI_Y_Offset", string.format("%.2f", h.y_offset))
+    end)
+    log(ok and "HUD settings applied (follow view: " .. tostring(h.follow_view) .. ")" or ("HUD settings failed: " .. tostring(err)))
+end
+
+apply_hud_settings()
 
 log("loaded")

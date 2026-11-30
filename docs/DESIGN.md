@@ -61,6 +61,15 @@ each driven by UObjectHook with a fixed offset from the grip pose. A proper
 glove needs a real mesh. Getting our own mesh into the game means cooking it
 into a `.pak` with the same Unreal version TSW5 uses, which is a later step.
 
+### HUD that follows your view
+
+UEVR draws all of the game's 2D UI, the HUD included, on one panel. It
+already has a setting to keep that panel in front of your eyes: `UI_FollowView`
+(off by default), with `UI_Distance`, `UI_Size` and `UI_X/Y_Offset` to place
+it. The script turns it on when it loads through `vr.set_mod_value`, using the
+values in `CONFIG.hud`. No extra code is needed for this, and the user can
+still change it in UEVR's menu.
+
 ### Input
 
 UEVR exposes the controllers to the game as an Xbox pad: by default grips are
@@ -178,6 +187,7 @@ calls work.
 ## Sources
 
 - Spoorlijn Zwolle - Groningen on Steam (ICMm Koploper, SNG): https://store.steampowered.com/app/2971270
+- UEVR overlay settings (UI_FollowView, UI_Distance, UI_Size): https://github.com/praydog/UEVR/blob/master/src/mods/vr/OverlayComponent.hpp
 - UEVR menu key (Insert, L3+R3): https://docs.uevr.io/usage/overview.html
 
 - UEVR repository and README: https://github.com/praydog/UEVR
