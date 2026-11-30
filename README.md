@@ -82,8 +82,9 @@ start; close or open it with **Insert** on the keyboard, or by clicking
 1. Load a service with the ICMm on Spoorlijn Zwolle - Groningen and sit in the cab.
 2. **Levers:** put your hand on the lever, hold the grip button, and push or pull.
    Your glove disappears while you hold the lever and comes back when you let go.
-3. **Buttons:** touch the button with your index fingertip.
-4. **Switches:** touch the switch with your fingertip to flick it.
+3. **Buttons:** put your index fingertip on the button and pull the **trigger**.
+   Releasing the trigger releases the button.
+4. **Switches:** put your fingertip on the switch and pull the **trigger** to flick it.
 5. **HUD:** the game's HUD (speed, signals, prompts) floats in front of you and
    follows your head, so it is always in view. To change its distance or size,
    open UEVR's menu and look for **UI Distance** and **UI Size**, or edit the
@@ -92,15 +93,24 @@ start; close or open it with **Insert** on the keyboard, or by clicking
 ### 7. Discovery: help us map the ICM cab
 
 The mod doesn't yet know the exact internal names of TSW's cab controls. This
-step collects them.
+step collects them. It takes about five minutes.
 
-1. In the ICM cab, hold your right hand close to a control, for example the throttle.
-2. Hold **both grip buttons** and **click the left thumbstick**.
-3. Repeat for a few controls: throttle/brake lever, reverser, a button, a switch.
-4. Close the game. Then open this folder in Explorer:
-   `%APPDATA%\UnrealVRMod\TrainSimWorld`
-5. Send us `tsw_hands_log.txt` from that folder. If it isn't there, send
-   UEVR's `log.txt` instead, from that folder or from `%APPDATA%\UnrealVRMod`.
+1. Start the game with `Start-TSW5VR.bat`, load an ICMm service on
+   Spoorlijn Zwolle - Groningen, and sit in the driver's seat.
+2. Open UEVR's menu (**Insert**, or click **both thumbsticks**) and find the
+   **TSW5 VR Hands** panel.
+3. Click **List train controls (game API)** once. This asks the game itself
+   for the names of all the ICM's controls.
+4. Close the menu. Put your **right index fingertip** on a control and hold
+   **both grips + click the left thumbstick** (or use **List controls near
+   right hand** in the panel). Do this for, in this order:
+   1. the throttle/brake lever (the combined power handle),
+   2. the reverser,
+   3. the horn,
+   4. one push button on the desk,
+   5. one switch on the desk.
+   Wait two seconds between controls.
+5. Close the game and send us `%APPDATA%\UnrealVRMod\TrainSimWorld\tsw_hands_log.txt`.
 
 ### If something goes wrong
 

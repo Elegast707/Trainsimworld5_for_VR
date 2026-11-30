@@ -40,6 +40,10 @@ local CONFIG = {
     touch_radius = 2.5,
     touch_release = 4.0,
 
+    -- Buttons and switches: pull the trigger with your index fingertip this
+    -- close (cm) to the control. Releasing the trigger releases a button.
+    press_radius = 6.0,
+
     -- Index fingertip position relative to the controller grip pose (cm).
     -- TODO(tune): measure on Quest 3 Touch Plus controllers in game.
     fingertip_offset = { x = 12.0, y = 0.0, z = -2.0 },
@@ -80,8 +84,9 @@ local CONFIG = {
     -- classes: it walks every scene component in the game, which is slow and
     -- may have caused the crash in the first test. The discovery dump (both
     -- grips + left stick click) still works.
-    auto_scan = false,
-    rescan_interval = 5.0,
+    auto_scan = true,
+    rescan_interval = 30.0,
+    first_scan_delay = 10.0,   -- seconds after the hands are built on a pawn
 
     -- How often (seconds) to send a new value while a lever is held.
     send_interval = 1.0 / 30.0,
@@ -114,7 +119,7 @@ if type(TSW_HANDS_TEST_CONFIG) == "table" then
 end
 
 -- XInput button bits (Microsoft XInput docs). UEVR's default mapping puts
--- the grips on LB/RB (docs.uevr.io, "Input").
+-- the grips on LB/RB and the triggers on LT/RT (docs.uevr.io, "Input").
 local XINPUT_LEFT_THUMB     = 0x0040
 local XINPUT_LEFT_SHOULDER  = 0x0100
 local XINPUT_RIGHT_SHOULDER = 0x0200
@@ -388,6 +393,7 @@ end
 -- real control base class is known, scan that class only, or walk the
 -- current drivable actor's components.
 local function rescan_controls()
+    local t0 = os.clock and os.clock() or 0
     controls = {}
     if SceneComponentClass == nil then return end
     local all = SceneComponentClass:get_objects_matching(false)
@@ -402,20 +408,33 @@ local function rescan_controls()
             end
         end
     end
+    local ms = ((os.clock and os.clock() or 0) - t0) * 1000
+    log(string.format("scan: %d of %d components look like cab controls (%.0f ms)", #controls, #all, ms))
 end
 
 -- Debug: print every component within 50 cm of the right hand, with its class,
 -- so we can learn TSW's real control classes. Trigger: both grips + left stick click.
 local function dump_nearby()
-    local origin = hand_location(1)
+    local origin = fingertip_location(1) or hand_location(1)
     if origin == nil or SceneComponentClass == nil then return end
-    write_line("[tsw_hands] ---- components within 50cm of right hand ----")
+    local found = {}
     for _, comp in ipairs(SceneComponentClass:get_objects_matching(false) or {}) do
         local ok, loc = pcall(function() return comp:K2_GetComponentLocation() end)
-        if ok and loc ~= nil and len(sub(vec(loc), origin)) < 50.0 then
-            write_line(string.format("[tsw_hands] %s  |  %s", comp:get_full_name(), comp:get_class():get_full_name()))
+        if ok and loc ~= nil then
+            local d = len(sub(vec(loc), origin))
+            if d < 40.0 then found[#found + 1] = { comp = comp, d = d } end
         end
     end
+    table.sort(found, function(a, b) return a.d < b.d end)
+    write_line(string.format("[tsw_hands] ---- %d components within 40cm of right fingertip (nearest first) ----", #found))
+    for n, f in ipairs(found) do
+        if n > 40 then break end
+        local owner = "?"
+        pcall(function() owner = f.comp:GetOwner():get_full_name() end)
+        write_line(string.format("[tsw_hands] %5.1fcm  %s  |  class %s  |  owner %s",
+            f.d, f.comp:get_full_name(), f.comp:get_class():get_full_name(), owner))
+    end
+    write_line("[tsw_hands] ---- end of list ----")
 end
 
 local function nearest_control(p, radius, kind_filter)
@@ -521,32 +540,29 @@ local function update_hand(hand)
         end
     end
 
-    -- Buttons and switches: the index fingertip touching them. Enter = press
-    -- (buttons) or flick (switches). Fingertip must move away again before
-    -- the same control triggers twice. Not while that hand is holding a lever.
-    if h.held == nil then
-        local tip = fingertip_location(hand)
-        if h.touching ~= nil then
-            local loc = comp_location(h.touching.comp)
-            if tip == nil or loc == nil or len(sub(tip, loc)) > CONFIG.touch_release then
-                if h.touching.kind == "button" then Backend.press(h.touching, false) end
-                h.touching = nil
+    -- Buttons and switches: pull the trigger with the index fingertip near
+    -- one. Trigger down = press (button) or flick (switch); trigger up
+    -- releases a button. Not while that hand holds a lever.
+    local tip = fingertip_location(hand)
+    h.trigger_hover = (h.held == nil) and nearest_control(tip, CONFIG.press_radius, TOUCHABLE) or nil
+    if h.trigger and not h.trigger_was and h.held == nil then
+        local c = h.trigger_hover
+        if c ~= nil then
+            h.pressed = c
+            if c.kind == "button" then
+                Backend.press(c, true)
+            else
+                -- TODO(discover): 3-way switches; for now each pull toggles 0 <-> 1.
+                Backend.set(c, (Backend.get(c) >= 0.5) and 0.0 or 1.0)
             end
-        else
-            local c = nearest_control(tip, CONFIG.touch_radius, TOUCHABLE)
-            if c ~= nil then
-                h.touching = c
-                if c.kind == "button" then
-                    Backend.press(c, true)
-                else
-                    -- TODO(discover): flick direction from fingertip velocity
-                    -- for 3-way switches; for now a touch toggles 0 <-> 1.
-                    Backend.set(c, (Backend.get(c) >= 0.5) and 0.0 or 1.0)
-                end
-                haptic(hand, 0.8)
-            end
+            haptic(hand, 0.8)
+            log(h.name .. " pressed " .. c.name)
         end
+    elseif not h.trigger and h.trigger_was and h.pressed ~= nil then
+        if h.pressed.kind == "button" then Backend.press(h.pressed, false) end
+        h.pressed = nil
     end
+    h.trigger_was = h.trigger
 end
 
 -------------------------------------------------------------------------------
@@ -562,6 +578,8 @@ local function on_xinput(retval, user_index, state)
     local gp = state.Gamepad
     hands[0].grip = (gp.wButtons & XINPUT_LEFT_SHOULDER) ~= 0
     hands[1].grip = (gp.wButtons & XINPUT_RIGHT_SHOULDER) ~= 0
+    hands[0].trigger = gp.bLeftTrigger >= 128
+    hands[1].trigger = gp.bRightTrigger >= 128
 
     if hands[0].grip and hands[1].grip and (gp.wButtons & XINPUT_LEFT_THUMB) ~= 0 then
         dump_requested = true
@@ -569,6 +587,9 @@ local function on_xinput(retval, user_index, state)
 
     if hands[0].held ~= nil or hands[0].hover ~= nil then gp.wButtons = gp.wButtons & ~XINPUT_LEFT_SHOULDER end
     if hands[1].held ~= nil or hands[1].hover ~= nil then gp.wButtons = gp.wButtons & ~XINPUT_RIGHT_SHOULDER end
+    -- Same for the triggers while the fingertip is at a button or switch.
+    if hands[0].pressed ~= nil or hands[0].trigger_hover ~= nil then gp.bLeftTrigger = 0 end
+    if hands[1].pressed ~= nil or hands[1].trigger_hover ~= nil then gp.bRightTrigger = 0 end
 end
 callbacks.on_xinput_get_state(function(retval, user_index, state)
     guarded("xinput", on_xinput, retval, user_index, state)
@@ -590,7 +611,8 @@ local function on_tick(engine, delta)
     if not ensure_hands() then return end
     heartbeat()
 
-    if CONFIG.auto_scan and clock - last_scan > CONFIG.rescan_interval then
+    if CONFIG.auto_scan and clock - last_scan > CONFIG.rescan_interval
+        and clock - (last_build_attempt or 0) > CONFIG.first_scan_delay then
         rescan_controls()
         last_scan = clock
     end
@@ -639,7 +661,7 @@ apply_hud_settings()
 -- Status panel in UEVR's own menu (Insert, or both thumbsticks), so testers
 -- can see in the headset what the script is doing without opening log files.
 -------------------------------------------------------------------------------
-local SCRIPT_VERSION = "0.5"
+local SCRIPT_VERSION = "0.6"
 
 local function draw_status()
     if imgui == nil then return end
@@ -657,6 +679,12 @@ local function draw_status()
     end
     imgui.same_line()
     if imgui.button("List controls near right hand") then dump_requested = true end
+    if imgui.button("List train controls (game API)") then
+        log("asking the game's API for the train's controls ...")
+        pcall(function() api:dispatch_custom_event("tsw_api_get", "/list/CurrentDrivableActor") end)
+    end
+    imgui.same_line()
+    if imgui.button("Scan cab now") then last_scan = -1e9; last_build_attempt = -1e9 end
     imgui.text("Recent log:")
     for _, line in ipairs(recent_lines) do imgui.text("  " .. line) end
 end
