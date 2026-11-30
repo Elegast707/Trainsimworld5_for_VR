@@ -130,7 +130,7 @@ The user wants everything in one package. Plan:
    prototype of its logic).
 2. On first run it downloads the official UEVR release from praydog's GitHub to
    the user's PC, because we may not redistribute it (see Licensing).
-3. It copies our profile into `%APPDATA%\UnrealVRMod\TS2Prototype-Win64-Shipping\`
+3. It copies our profile into `%APPDATA%\UnrealVRMod\TrainSimWorld\`
    (UEVR's per-game folder): `scripts\tsw_hands.lua`, `plugins\tsw_bridge.dll`,
    and later a tuned `config.txt` with UObjectHook "Enabled at Startup" on.
 4. It starts SteamVR, then TSW5 through `steam://run/2967990//-HTTPAPI/`,

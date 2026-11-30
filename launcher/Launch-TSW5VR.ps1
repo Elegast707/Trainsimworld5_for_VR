@@ -21,7 +21,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$GameExe     = "TS2Prototype-Win64-Shipping"   # TSW5 shipping process name
+$GameExe     = "TrainSimWorld"                 # TSW5 process name (WindowsNoEditor\TrainSimWorld.exe), confirmed by a user install
 $TswAppId    = 2967990                         # Train Sim World 5 on Steam
 $SteamVRId   = 250820                          # SteamVR on Steam
 $ProfileDir  = Join-Path $env:APPDATA "UnrealVRMod\$GameExe"
@@ -59,13 +59,19 @@ function Find-TswInstall {
 $GameDir = Find-TswInstall
 if ($GameDir) {
     Write-Host "Found Train Sim World 5 in $GameDir"
-    $shipping = Get-ChildItem $GameDir -Recurse -Filter "*-Shipping.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($shipping) {
-        $GameExe = $shipping.BaseName
+    # Older UE games ship WindowsNoEditor\<Project>\Binaries\Win64\*-Shipping.exe
+    # behind a small starter exe. TSW5 runs WindowsNoEditor\TrainSimWorld.exe.
+    # Prefer a *-Shipping.exe if there is one, else TrainSimWorld.exe.
+    $exe = Get-ChildItem $GameDir -Recurse -Filter "*-Shipping.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $exe) {
+        $exe = Get-ChildItem $GameDir -Recurse -Filter "TrainSimWorld*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if ($exe) {
+        $GameExe = $exe.BaseName
         $ProfileDir = Join-Path $env:APPDATA "UnrealVRMod\$GameExe"
-        Write-Host "Game executable: $($shipping.Name)"
+        Write-Host "Game executable: $($exe.FullName)"
     } else {
-        Write-Warning "No *-Shipping.exe found under $GameDir; assuming $GameExe.exe"
+        Write-Warning "No game exe found under $GameDir; assuming $GameExe.exe"
     }
 } else {
     Write-Warning "Could not find TSW5 through Steam's library list; assuming $GameExe.exe"
@@ -118,16 +124,19 @@ if (-not $SkipSteamVR -and -not (Get-Process vrserver -ErrorAction SilentlyConti
 Start-Process "steam://run/$TswAppId//-HTTPAPI/"
 
 # --- 4. Wait and inject ------------------------------------------------------
-# Match the game by name, or by any *-Shipping process running from the TSW5
-# folder, in case the name differs from what we expect.
+# Match the game by its exe name first. Otherwise take, in this order: a
+# *-Shipping process, a TrainSimWorld* process, or any process started from
+# the TSW5 folder.
 function Find-GameProcess {
     $p = Get-Process -Name $GameExe -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($p) { return $p }
-    Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.ProcessName -like "*-Shipping" -and (
-            ($GameDir -and $_.Path -and $_.Path.StartsWith($GameDir, [StringComparison]::OrdinalIgnoreCase)) -or
-            $_.ProcessName -like "TS2Prototype*" -or $_.ProcessName -like "TrainSimWorld*")
-    } | Select-Object -First 1
+    $all = Get-Process -ErrorAction SilentlyContinue
+    $inGameDir = { param($x) $GameDir -and $x.Path -and $x.Path.StartsWith($GameDir, [StringComparison]::OrdinalIgnoreCase) }
+    $p = $all | Where-Object { $_.ProcessName -like "*-Shipping" -and ((& $inGameDir $_) -or $_.ProcessName -like "TS2Prototype*") } | Select-Object -First 1
+    if ($p) { return $p }
+    $p = $all | Where-Object { $_.ProcessName -like "TrainSimWorld*" } | Select-Object -First 1
+    if ($p) { return $p }
+    $all | Where-Object { & $inGameDir $_ } | Select-Object -First 1
 }
 
 function Show-Candidates {
