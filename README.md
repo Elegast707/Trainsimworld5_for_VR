@@ -37,7 +37,8 @@ launcher that sets everything up.
 ### 2. Get this mod
 
 1. Open https://github.com/Elegast707/Trainsimworld5_for_VR.
-2. Click the green **Code** button, then **Download ZIP**. 3. Extract the ZIP to a simple folder, for example `C:\TSW5VR`.
+2. Click the green **Code** button, then **Download ZIP**.
+3. Extract the ZIP to a simple folder, for example `C:\TSW5VR`.
 
 ### 3. Get the bridge plugin (`tsw_bridge.dll`)
 
