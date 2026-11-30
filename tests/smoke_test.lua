@@ -6,6 +6,11 @@ dofile("uevr/scripts/tsw_hands.lua")
 assert(M.mod_values["UI_FollowView"] == "true", "HUD should follow view")
 local RB = 0x0200
 M.tick(0); M.tick(0)                         -- create hands, scan
+-- Regression: the real UEVR build has no set_permanant; hands must be built
+-- once, not again every frame.
+local n = #M.added
+for _ = 1, 30 do M.tick(0) end
+assert(#M.added == n, "components must not be re-created every frame (" .. n .. " -> " .. #M.added .. ")")
 local st = M.tick(RB)                        -- grip right hand on the throttle
 assert(st.Gamepad.wButtons & RB == 0, "grip should be hidden from game while holding")
 M.hand_pos[1].x = 12.5                       -- push forward half the travel
@@ -21,5 +26,7 @@ M.hand_pos[0] = { x = 0, y = -20, z = 0 }
 M.tick(0)
 assert(M.events[#M.events] == "tsw_set_interacting DRA(PushButton)=0", "button release")
 for _, e in ipairs(M.events) do print(e) end
+M.cbs.ui()
+assert(M.ui_text[1]:find("TSW5 VR Hands"), "status panel should draw")
 assert(#M.log > 0, "log lines should go through the bridge")
 print("smoke test OK")

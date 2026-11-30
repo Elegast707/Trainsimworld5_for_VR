@@ -129,11 +129,18 @@ pcall(function()
     end
 end)
 
+-- The last lines we logged, shown in the status panel in UEVR's menu.
+local recent_lines = {}
+local status = { errors = 0, ticks = 0, pawn = "none", bridge_send_ok = nil }
+
 local function write_line(line)
     print(line)
+    table.insert(recent_lines, os.date and (os.date("%H:%M:%S ") .. line) or line)
+    if #recent_lines > 12 then table.remove(recent_lines, 1) end
     -- Preferred: the bridge plugin writes the line to tsw_hands_log.txt and to
     -- UEVR's log.txt. Fallback: write the file ourselves if Lua has io.
     local sent = pcall(function() api:dispatch_custom_event("tsw_log", line) end)
+    status.bridge_send_ok = sent
     if sent or LOG_PATH == nil then return end
     pcall(function()
         local f = io.open(LOG_PATH, "a")
@@ -156,7 +163,10 @@ end
 -- instead of letting it break the callback for the rest of the session.
 local function guarded(where, fn, ...)
     local ok, err = pcall(fn, ...)
-    if not ok then log_once(where .. tostring(err), "ERROR in " .. where .. ": " .. tostring(err)) end
+    if not ok then
+        status.errors = status.errors + 1
+        log_once(where .. tostring(err), "ERROR in " .. where .. ": " .. tostring(err))
+    end
     return ok
 end
 
@@ -179,6 +189,8 @@ local hands = {
     [1] = { name = "right", comp = nil, tip = nil, glove = {}, grip = false, held = nil, touching = nil },
 }
 local hands_pawn = nil
+local clock = 0.0
+local last_build_attempt = nil
 
 -- Adds a component to the pawn and lets UObjectHook drive it from a hand,
 -- with a fixed offset from the grip pose.
@@ -187,7 +199,14 @@ local function add_tracked(pawn, class, hand, offset)
     if comp == nil then return nil end
     local state = UEVR_UObjectHook.get_or_add_motion_controller_state(comp)
     state:set_hand(hand)              -- 0 = left, 1 = right
-    state:set_permanant(true)         -- (sic) spelling from UEVR's API
+    -- "Permanent" keeps UEVR from resetting the pose at the end of each tick.
+    -- The docs spell it set_permanant; the build we use has neither spelling
+    -- in some versions, so this is optional.
+    if not pcall(function() state:set_permanent(true) end) then
+        if not pcall(function() state:set_permanant(true) end) then
+            log_once("noperm", "motion controller state has no set_permanent; continuing without it")
+        end
+    end
     if offset ~= nil then
         local x, y, z = offset.x, offset.y * (hand == 0 and -1 or 1), offset.z
         -- UEVR accepts several vector types here; try the ones its Lua exposes.
@@ -283,15 +302,22 @@ local function ensure_hands()
     if pawn == nil then log_once("nopawn", "waiting for a player pawn"); return false end
     -- Compare by address: two Lua wrappers of the same UObject need not be ==.
     local pawn_addr = pawn:get_address()
-    if hands_pawn == pawn_addr and hands[0].comp ~= nil and UEVR_UObjectHook.exists(hands[0].comp) then
-        return true
+    if hands_pawn == pawn_addr then
+        if hands[0].comp ~= nil and UEVR_UObjectHook.exists(hands[0].comp) then return true end
+        -- Same pawn but the hands are gone or were never made: retry at most
+        -- every 5 seconds. (The first in-game test retried every frame after
+        -- an error, adding thousands of components until the game crashed.)
+        if clock - (last_build_attempt or -1e9) < 5.0 then return false end
     end
+    hands_pawn = pawn_addr
+    last_build_attempt = clock
 
     SceneComponentClass = SceneComponentClass or api:find_uobject("Class /Script/Engine.SceneComponent")
     if SceneComponentClass == nil then log_once("noscene", "SceneComponent class not found"); return false end
 
     pcall(function() UEVR_UObjectHook.activate() end)
-    log("attaching hands to pawn " .. tostring(pawn:get_full_name()))
+    status.pawn = tostring(pawn:get_full_name())
+    log("attaching hands to pawn " .. status.pawn)
     for hand = 0, 1 do
         hands[hand].comp = add_tracked(pawn, SceneComponentClass, hand, nil)
         hands[hand].tip = add_tracked(pawn, SceneComponentClass, hand, CONFIG.fingertip_offset)
@@ -299,7 +325,6 @@ local function ensure_hands()
         build_glove(pawn, hand)
         log("created " .. hands[hand].name .. " hand (" .. #hands[hand].glove .. " glove parts)")
     end
-    hands_pawn = pawn_addr
     return hands[0].comp ~= nil and hands[1].comp ~= nil
 end
 
@@ -324,7 +349,6 @@ end
 -------------------------------------------------------------------------------
 local controls = {}        -- list of { comp=, kind=, name= }
 local last_scan = -1e9
-local clock = 0.0
 
 local function classify(comp)
     local cls = comp:get_class()
@@ -538,6 +562,7 @@ end
 
 local function on_tick(engine, delta)
     clock = clock + delta
+    status.ticks = status.ticks + 1
     if not ensure_hands() then return end
     heartbeat()
 
@@ -585,4 +610,34 @@ end
 
 apply_hud_settings()
 
-log("loaded, log file: " .. tostring(LOG_PATH))
+-------------------------------------------------------------------------------
+-- Status panel in UEVR's own menu (Insert, or both thumbsticks), so testers
+-- can see in the headset what the script is doing without opening log files.
+-------------------------------------------------------------------------------
+local SCRIPT_VERSION = "0.4"
+
+local function draw_status()
+    if imgui == nil then return end
+    local function fmt(p) return p and string.format("%.0f, %.0f, %.0f", p.x, p.y, p.z) or "not tracked" end
+    imgui.text("TSW5 VR Hands " .. SCRIPT_VERSION)
+    imgui.text("Engine ticks seen: " .. status.ticks .. "   errors: " .. status.errors)
+    imgui.text("Pawn: " .. status.pawn)
+    imgui.text("Left hand: " .. fmt(hand_location(0)) .. "   grip " .. tostring(hands[0].grip))
+    imgui.text("Right hand: " .. fmt(hand_location(1)) .. "   grip " .. tostring(hands[1].grip))
+    imgui.text("Glove parts: " .. (#hands[0].glove + #hands[1].glove) .. "   controls found: " .. #controls)
+    imgui.text("Bridge plugin reachable: " .. tostring(status.bridge_send_ok))
+    if imgui.button("Rebuild hands") then
+        hands_pawn = nil
+        log("rebuild requested from the menu")
+    end
+    imgui.same_line()
+    if imgui.button("List controls near right hand") then dump_requested = true end
+    imgui.text("Recent log:")
+    for _, line in ipairs(recent_lines) do imgui.text("  " .. line) end
+end
+
+pcall(function()
+    callbacks.on_draw_ui(function() guarded("ui", draw_status) end)
+end)
+
+log("loaded " .. SCRIPT_VERSION .. ", file fallback: " .. tostring(LOG_PATH))
