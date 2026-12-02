@@ -45,8 +45,8 @@ uevr = {
 }
 M.ui_text = {}
 imgui = { text=function(s) M.ui_text[#M.ui_text+1]=s end, button=function() return false end, same_line=function() end }
-function M.tick(buttons)
-  local st = { Gamepad = { wButtons = buttons or 0, bLeftTrigger=0, bRightTrigger=0 } }
+function M.tick(buttons, lt, rt)
+  local st = { Gamepad = { wButtons = buttons or 0, bLeftTrigger=lt or 0, bRightTrigger=rt or 0 } }
   M.cbs.xinput(0,0,st); M.cbs.tick(nil, 1/30); return st
 end
 return M

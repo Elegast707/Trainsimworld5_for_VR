@@ -24,6 +24,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "uevr/Plugin.hpp"
 
@@ -103,6 +104,13 @@ public:
 
         std::string name{event_name};
         if (name == "tsw_log") { write_log(event_data); return; }
+        if (name == "tsw_api_get") {
+            // e.g. "/list/CurrentDrivableActor": lists the train's controls by
+            // the names TSW's API uses. The answer goes to the log.
+            { std::lock_guard lock{m_mutex}; m_gets.push_back(event_data); }
+            m_cv.notify_one();
+            return;
+        }
 
         std::string field;
         if (name == "tsw_set_input") field = "InputValue";
@@ -140,15 +148,49 @@ private:
     }
 
     void worker() {
+        std::vector<std::string> gets;
         while (!m_stop) {
             std::map<std::string, std::string> batch;
             {
                 std::unique_lock lock{m_mutex};
-                m_cv.wait(lock, [this] { return m_stop || !m_pending.empty(); });
+                m_cv.wait(lock, [this] { return m_stop || !m_pending.empty() || !m_gets.empty(); });
                 batch.swap(m_pending);
+                gets.swap(m_gets);
             }
             for (auto& [_, path] : batch) send_patch(path);
+            for (auto& path : gets) send_get_and_log(path);
+            gets.clear();
         }
+    }
+
+    // GET a path from TSW's API and write the answer to the log, split into
+    // lines of at most 400 characters so the log stays readable.
+    void send_get_and_log(const std::string& path) {
+        if (!m_connect) { write_log("[tsw_bridge] API not reachable"); return; }
+        HINTERNET req = WinHttpOpenRequest(m_connect, L"GET", widen(path).c_str(), nullptr,
+                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+        if (!req) return;
+        std::wstring headers = L"DTGCommKey: " + m_key + L"\r\n";
+        std::string body;
+        DWORD status = 0, size = sizeof(status);
+        if (WinHttpSendRequest(req, headers.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(req, nullptr)) {
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
+            DWORD avail = 0;
+            while (WinHttpQueryDataAvailable(req, &avail) && avail > 0 && body.size() < 200000) {
+                std::string chunk(avail, '\0');
+                DWORD read = 0;
+                if (!WinHttpReadData(req, chunk.data(), avail, &read) || read == 0) break;
+                body.append(chunk.data(), read);
+            }
+        } else {
+            write_log("[tsw_bridge] GET " + path + " failed (is the game started with -HTTPAPI?)");
+        }
+        WinHttpCloseHandle(req);
+        write_log("[tsw_bridge] GET " + path + " -> HTTP " + std::to_string(status) + ", " +
+                  std::to_string(body.size()) + " bytes");
+        for (size_t i = 0; i < body.size(); i += 400) write_log("[tsw_api] " + body.substr(i, 400));
     }
 
     void send_patch(const std::string& path) {
@@ -173,6 +215,7 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_cv;
     std::map<std::string, std::string> m_pending;
+    std::vector<std::string> m_gets;
     std::atomic<bool> m_stop{false};
 };
 
